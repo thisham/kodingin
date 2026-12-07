@@ -2,7 +2,7 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
-## Unreleased
+## 0.6.0 (2026-12-08)
 
 - **Breaking:** switch the default provider from tokenizer.id to the Helipod AI Gateway: the default endpoint is `https://ai.helipod.io/v1` and the default model is `hy4`. Migration: set `KODINGIN_API_KEY` to a Helipod AI key (`hel_ai_...`). Saved `KODINGIN_BASE_URL` and `KODINGIN_MODEL` values still take precedence; to keep using tokenizer.id, save `KODINGIN_BASE_URL=https://tokenizer.id/v1` and your previous model.
 - **Breaking:** `/usage-credit` reads the Helipod Management API instead of the tokenizer.id portal. Migration: `KODINGIN_PORTAL_COOKIE` is no longer read; run `/usage-credit login` with a Helipod API key (`hel_...`, whole account, AI API enabled), saved as `KODINGIN_HELIPOD_API_KEY`.
