@@ -1,4 +1,4 @@
-// Package llm adapts the OpenAI-compatible chat/completions API (tokenizer.id/v1) to the domain llm.Client port.
+// Package llm adapts the OpenAI-compatible chat/completions API (Helipod AI Gateway, ai.helipod.io/v1) to the domain llm.Client port.
 package llm
 
 import (

@@ -5,50 +5,50 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/thisham/kodingin/internal/domain/credit"
 	"github.com/thisham/kodingin/internal/domain/llm"
 )
 
 type fakeCredit struct {
-	rep    credit.Report
-	err    error
-	cookie string
+	rep credit.Report
+	err error
+	key string
 }
 
-func (f *fakeCredit) Credit(context.Context, int) (credit.Report, error) { return f.rep, f.err }
-func (f *fakeCredit) SetCookie(c string)                                 { f.cookie = c }
-func (f *fakeCredit) HasCookie() bool                                    { return f.cookie != "" }
+func (f *fakeCredit) Credit(context.Context) (credit.Report, error) { return f.rep, f.err }
+func (f *fakeCredit) SetKey(k string)                               { f.key = k }
+func (f *fakeCredit) HasKey() bool                                  { return f.key != "" }
 
 func TestUsageCreditCommand(t *testing.T) {
 	report := credit.Report{
-		Days:          30,
-		Daily:         []credit.Day{{Date: "2026-11-18", Requests: 3, PromptTokens: 1200, CompletionTokens: 80, CostUSD: 0.25}},
-		Budgets:       []credit.Budget{{Period: "monthly", LimitUSD: 10, SpentUSD: 9.5, USDRemaining: 0.5, USDPctUsed: 95, Alert: true}},
-		MonthRequests: 42, MonthCostUSD: 9.5,
-		Package: &credit.Package{Exists: true, PlanName: "Starter", LimitTokens: 1_000_000, UsedTokens: 250_000, ExpiresAt: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)},
+		Currency:    "IDR",
+		Balance:     &credit.Balance{Balance: 85000, Held: 1200, FreeCredit: 10000, Available: 93800, Wallet: 482500},
+		MonthCharge: 15230.5, MonthSaved: 120,
+		MonthModels: []credit.ModelSpend{{Model: "hy4", Requests: 412, Input: 1_210_000, Cached: 380_000, Output: 214_000, Charge: 15230.5}},
+		Period:      &credit.Period{Days: 30, Requests: 500, Errors: 5, Input: 1_500_000, Output: 250_000, Charge: 18000},
 	}
 	for _, tt := range []struct {
-		name, arg, cookie, input string
-		err                      error
-		want, notWant            []string
-		savedCookie              string
+		name, arg, key, input string
+		err                   error
+		want, notWant         []string
+		savedKey              string
 	}{
-		{name: "report", cookie: "sid=1", want: []string{"$9.50 · 42 requests", "Monthly limit", "EXCEEDED", "$0.50 left", "Starter", "750.0K left"}},
-		{name: "no budgets", cookie: "sid=1", want: []string{"Unrestricted"}},
-		{name: "expired", cookie: "sid=1", err: credit.ErrNoSession, want: []string{"expired"}, notWant: []string{"Account credit"}},
-		{name: "login prompt", input: "Cookie: sid=abc\n", want: []string{"Account credit"}, savedCookie: "sid=abc"},
-		{name: "rejected cookie", input: "sid=old\n", err: credit.ErrNoSession, want: []string{"rejected"}, notWant: []string{"Account credit"}},
-		{name: "bad cookie", input: "garbage\n", want: []string{"nothing saved"}, notWant: []string{"Account credit"}},
-		{name: "inline rejected", cookie: "sid=1", arg: "sid=leak", want: []string{"hidden prompt"}, notWant: []string{"Account credit"}},
-		{name: "logout", cookie: "sid=1", arg: "logout", want: []string{"removed"}, savedCookie: "-"},
+		{name: "report", key: "hel_1", want: []string{"Rp 93.800", "wallet Rp 482.500", "Rp 15.231", "saved Rp 120", "hy4", "412", "Last 30 days", "500 requests (5 errors)"}},
+		{name: "project key", key: "hel_1", want: []string{"not shown: whole-account", "Rp 15.231"}},
+		{name: "rejected", key: "hel_1", err: credit.ErrNoKey, want: []string{"revoked"}, notWant: []string{"Available"}},
+		{name: "login prompt", input: "hel_abc\n", want: []string{"Available", "saved to"}, savedKey: "hel_abc"},
+		{name: "rejected key", input: "hel_old\n", err: credit.ErrNoKey, want: []string{"rejected"}, notWant: []string{"Available"}},
+		{name: "gateway key", input: "hel_ai_abc\n", want: []string{"AI Gateway key"}, notWant: []string{"Available"}},
+		{name: "bad key", input: "garbage\n", want: []string{"nothing saved"}, notWant: []string{"Available"}},
+		{name: "inline rejected", key: "hel_1", arg: "hel_leak", want: []string{"hidden prompt"}, notWant: []string{"Available"}},
+		{name: "logout", key: "hel_1", arg: "logout", want: []string{"removed"}, savedKey: "-"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			fc := &fakeCredit{rep: report, err: tt.err, cookie: tt.cookie}
-			if tt.name == "no budgets" {
-				fc.rep.Budgets = nil
+			fc := &fakeCredit{rep: report, err: tt.err, key: tt.key}
+			if tt.name == "project key" {
+				fc.rep.Balance, fc.rep.BalanceNote = nil, "whole-account key needed"
 			}
 			saved := map[string]string{}
 			r := &REPL{out: &out, credit: fc,
@@ -71,21 +71,35 @@ func TestUsageCreditCommand(t *testing.T) {
 					t.Errorf("unexpected %q in:\n%s", w, got)
 				}
 			}
-			switch tt.savedCookie {
+			switch tt.savedKey {
 			case "":
-				if _, ok := saved[portalCookieKey]; ok && tt.name != "login prompt" {
-					t.Errorf("cookie saved unexpectedly")
+				if _, ok := saved[managementKeyName]; ok {
+					t.Errorf("key saved unexpectedly")
+				}
+				if tt.input != "" && fc.HasKey() {
+					t.Errorf("rejected key kept in session: %q", fc.key)
 				}
 			case "-":
-				if v, ok := saved[portalCookieKey]; !ok || v != "" || fc.HasCookie() {
-					t.Errorf("logout did not clear cookie")
+				if v, ok := saved[managementKeyName]; !ok || v != "" || fc.HasKey() {
+					t.Errorf("logout did not clear key")
 				}
 			default:
-				if saved[portalCookieKey] != tt.savedCookie || fc.cookie != tt.savedCookie {
-					t.Errorf("saved %q, client %q", saved[portalCookieKey], fc.cookie)
+				if saved[managementKeyName] != tt.savedKey || fc.key != tt.savedKey {
+					t.Errorf("saved %q, client %q", saved[managementKeyName], fc.key)
 				}
 			}
 		})
+	}
+}
+
+func TestMoney(t *testing.T) {
+	for v, want := range map[float64]string{0: "Rp 0", 0.547: "Rp 0,55", 54.7: "Rp 55", 15230.5: "Rp 15.231", 1234567: "Rp 1.234.567", -2500: "-Rp 2.500"} {
+		if got := money("IDR", v); got != want {
+			t.Errorf("money(%v) = %q, want %q", v, got, want)
+		}
+	}
+	if got := money("USD", 1.5); got != "USD 1.50" {
+		t.Errorf("money(USD) = %q", got)
 	}
 }
 

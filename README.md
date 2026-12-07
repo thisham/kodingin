@@ -1,11 +1,13 @@
 # kodingin
 
-CLI coding agent for Go/DDD projects, backed by `https://tokenizer.id/v1` (OpenAI-compatible `/chat/completions` + tool calling).
+CLI coding agent for Go/DDD projects, backed by the Helipod AI Gateway at `https://ai.helipod.io/v1` (OpenAI-compatible `/chat/completions` + tool calling). The default model is `hy4`.
 
 ## Setup
     go build -o kodingin ./cmd/kodingin
-    mkdir -p ~/.config/kodingin && echo 'KODINGIN_API_KEY=sk-...' > ~/.config/kodingin/env
-    # optional: KODINGIN_MODEL=..., KODINGIN_BASE_URL=https://tokenizer.id/v1
+    mkdir -p ~/.config/kodingin && echo 'KODINGIN_API_KEY=hel_ai_...' > ~/.config/kodingin/env
+    # optional: KODINGIN_MODEL=hy4, KODINGIN_BASE_URL=https://ai.helipod.io/v1
+
+Create the AI key (`hel_ai_...`) in the Helipod dashboard: open a project → AI Gateway → API keys. `/model` lists the models your key can use.
 
 ## Use
     ./kodingin -C /path/to/project            # interactive REPL
@@ -29,14 +31,15 @@ Commit messages follow **Conventional Commits** and releases follow **Semantic V
     internal/domain/tool          Tool interface + Registry
     internal/domain/llm           llm.Client port
     internal/application          Agent use case (model ↔ tool loop), system prompt
-    internal/infrastructure/llm   tokenizer.id adapter
+    internal/infrastructure/llm   OpenAI-compatible adapter (Helipod AI Gateway)
+    internal/infrastructure/helipod  Helipod Management API client for /usage-credit
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
     internal/interfaces/cli       REPL, colours, diff preview, approval prompts
 
 ## Usage and credit
 
 - `/usage` shows tokens for this session per model (input, cached, output), plus today / 7 days / 30 days from `~/.config/kodingin/usage.jsonl`. Every model call is appended there (mode 600). These are kodingin's own counts on this machine.
-- `/usage-credit` shows the account view from the tokenizer.id portal: this month's spend, the last 30 days, budget limits with what is left, and the token package. The portal does not accept the API key, so it needs your browser session: run `/usage-credit login`, then in a browser logged in to tokenizer.id open DevTools → Network → any `/portal/api` request → Request Headers and paste the `Cookie` value at the hidden prompt. It is saved as `KODINGIN_PORTAL_COOKIE` in `~/.config/kodingin/env` only after the portal accepts it. When the session expires, log in again. `/usage-credit logout` removes it.
+- `/usage-credit` shows the Helipod AI balance (available, free credit, held, wallet), this month's spend per model, and totals for the last 30 days, in Rupiah. The AI key (`hel_ai_...`) cannot read these; they come from the Helipod Management API (`https://api.helipod.io/api/ai`), which needs a Helipod API key (`hel_...`). Create one in the dashboard under Project → Settings → API keys with the **AI API** product ticked. Choose the whole account, because a key limited to one project shows usage but not the balance. Run `/usage-credit login` and paste it at the hidden prompt. It is saved as `KODINGIN_HELIPOD_API_KEY` in `~/.config/kodingin/env` only after Helipod accepts it. `/usage-credit logout` removes it.
 
 ## Prompt history
 

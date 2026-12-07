@@ -1,60 +1,51 @@
-// Package credit describes the account balance and limits reported by the provider portal.
+// Package credit describes the account balance and spend reported by the provider's management API.
 package credit
 
 import (
 	"context"
 	"errors"
-	"time"
 )
 
-// ErrNoSession means the portal rejected or lacks a login session.
-var ErrNoSession = errors.New("portal session missing or expired")
+// ErrNoKey means the management API key is missing, unknown, revoked or expired.
+var ErrNoKey = errors.New("management API key missing or rejected")
 
-// Budget is one configured limit on the API key (per period or all-time).
-type Budget struct {
-	Period          string  `json:"period"`
-	LimitTokens     int64   `json:"limit_tokens"`
-	TokensUsed      int64   `json:"tokens_used"`
-	TokensRemaining int64   `json:"tokens_remaining"`
-	TokensPctUsed   float64 `json:"tokens_pct_used"`
-	LimitUSD        float64 `json:"limit_usd"`
-	SpentUSD        float64 `json:"spent_usd"`
-	USDRemaining    float64 `json:"usd_remaining"`
-	USDPctUsed      float64 `json:"usd_pct_used"`
-	Alert           bool    `json:"alert"`
+// Balance is the prepaid AI balance. Amounts are in Report.Currency.
+type Balance struct {
+	Balance    float64 // topped up minus spent
+	Held       float64 // reserved by running requests
+	FreeCredit float64 // promotional credit, spent first
+	Available  float64 // Balance + FreeCredit - Held
+	Wallet     float64 // account wallet that tops up the balance
 }
 
-// Day is one day of portal usage.
-type Day struct {
-	Date             string  `json:"date"`
-	Requests         int64   `json:"requests"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	CostUSD          float64 `json:"cost_usd"`
+// ModelSpend is one model's totals for the current month.
+type ModelSpend struct {
+	Model                 string
+	Requests              int64
+	Input, Cached, Output int64
+	Charge, Saved         float64
 }
 
-// Package is a prepaid token package, when the account has one.
-type Package struct {
-	Exists      bool      `json:"exists"`
-	PlanName    string    `json:"plan_name"`
-	LimitTokens int64     `json:"limit_tokens"`
-	UsedTokens  int64     `json:"used_tokens"`
-	ExpiresAt   time.Time `json:"expires_at"`
+// Period is the totals for the last Days days.
+type Period struct {
+	Days                  int
+	Requests, Errors      int64
+	Input, Cached, Output int64
+	Charge                float64
 }
-
-func (p Package) Remaining() int64 { return max(0, p.LimitTokens-p.UsedTokens) }
 
 // Report is what /usage-credit shows.
 type Report struct {
-	Days          int
-	Daily         []Day
-	Budgets       []Budget
-	MonthRequests int64
-	MonthCostUSD  float64
-	Package       *Package // nil when unavailable
+	Currency    string
+	Balance     *Balance // nil when the key cannot read the balance
+	BalanceNote string   // why Balance is nil
+	MonthCharge float64
+	MonthSaved  float64
+	MonthModels []ModelSpend
+	Period      *Period // nil when unavailable
 }
 
-// Reader fetches a Report for the last n days.
+// Reader fetches a Report.
 type Reader interface {
-	Credit(ctx context.Context, days int) (Report, error)
+	Credit(ctx context.Context) (Report, error)
 }

@@ -14,9 +14,9 @@ import (
 	"github.com/thisham/kodingin/internal/domain/conversation"
 	"github.com/thisham/kodingin/internal/domain/tool"
 	"github.com/thisham/kodingin/internal/infrastructure/config"
+	"github.com/thisham/kodingin/internal/infrastructure/helipod"
 	"github.com/thisham/kodingin/internal/infrastructure/historystore"
 	llmadapter "github.com/thisham/kodingin/internal/infrastructure/llm"
-	"github.com/thisham/kodingin/internal/infrastructure/portal"
 	"github.com/thisham/kodingin/internal/infrastructure/sessionstore"
 	"github.com/thisham/kodingin/internal/infrastructure/tools"
 	"github.com/thisham/kodingin/internal/infrastructure/usagestore"
@@ -72,7 +72,7 @@ func main() {
 	if *cont {
 		ui.ResumeLatest(context.Background())
 	}
-	ui.SetCreditSource(portal.New(cfg.BaseURL, cfg.PortalCookie))
+	ui.SetCreditSource(helipod.New(cfg.ManagementURL, cfg.ManagementKey))
 	ui.SetSettingsSaver(func(settings map[string]string) (string, error) {
 		return config.SaveSettings(settings)
 	})

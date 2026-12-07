@@ -8,14 +8,24 @@ import (
 	"strings"
 )
 
+// Helipod defaults: the AI Gateway (OpenAI-compatible) and its Management API.
+const (
+	DefaultBaseURL       = "https://ai.helipod.io/v1"
+	DefaultModel         = "hy4"
+	DefaultManagementURL = "https://api.helipod.io/api/ai"
+)
+
 type Config struct {
 	BaseURL, APIKey, Model, Workdir string
 	MaxSteps                        int
 	AutoApprove                     bool
 	// APIKeySource says where the key came from: "env" or the env file path.
 	APIKeySource string
-	// PortalCookie is the tokenizer.id portal session (Cookie header) used by /usage-credit.
-	PortalCookie string
+	// ManagementKey is the Helipod API key (hel_..., AI API enabled) used by /usage-credit.
+	// It differs from APIKey, the AI Gateway key (hel_ai_...).
+	ManagementKey string
+	// ManagementURL is the Helipod Management API root for AI data.
+	ManagementURL string
 }
 
 // MaskedKey shows only the first 4 and last 4 characters.
@@ -36,12 +46,13 @@ func Load() (Config, error) {
 		loadEnvFile()
 	}
 	c := Config{
-		BaseURL:      get("KODINGIN_BASE_URL", "https://tokenizer.id/v1"),
-		APIKey:       os.Getenv("KODINGIN_API_KEY"),
-		Model:        get("KODINGIN_MODEL", "claude-sonnet-5-5"),
-		MaxSteps:     50,
-		APIKeySource: src,
-		PortalCookie: os.Getenv("KODINGIN_PORTAL_COOKIE"),
+		BaseURL:       get("KODINGIN_BASE_URL", DefaultBaseURL),
+		APIKey:        os.Getenv("KODINGIN_API_KEY"),
+		Model:         get("KODINGIN_MODEL", DefaultModel),
+		MaxSteps:      50,
+		APIKeySource:  src,
+		ManagementKey: os.Getenv("KODINGIN_HELIPOD_API_KEY"),
+		ManagementURL: get("KODINGIN_HELIPOD_API_URL", DefaultManagementURL),
 	}
 	if c.APIKey == "" {
 		return c, errors.New("KODINGIN_API_KEY is not set (env or ~/.config/kodingin/env)")

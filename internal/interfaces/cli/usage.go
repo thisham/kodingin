@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -12,13 +13,13 @@ import (
 	"github.com/thisham/kodingin/internal/domain/usage"
 )
 
-const portalCookieKey = "KODINGIN_PORTAL_COOKIE"
+const managementKeyName = "KODINGIN_HELIPOD_API_KEY"
 
-// CreditSource reads the portal report and lets the session swap its cookie.
+// CreditSource reads the account report and lets the session swap its key.
 type CreditSource interface {
 	credit.Reader
-	SetCookie(cookie string)
-	HasCookie() bool
+	SetKey(key string)
+	HasKey() bool
 }
 
 // SetUsageStore injects persistence for /usage history. historyPath is shown to the user.
@@ -26,7 +27,7 @@ func (r *REPL) SetUsageStore(repo usage.Repository, historyPath string) {
 	r.usageRepo, r.usagePath = repo, historyPath
 }
 
-// SetCreditSource injects the portal client used by /usage-credit.
+// SetCreditSource injects the Helipod Management API client used by /usage-credit.
 func (r *REPL) SetCreditSource(c CreditSource) { r.credit = c }
 
 func (r *REPL) recordUsage(u llm.Usage) {
@@ -98,36 +99,37 @@ func (r *REPL) usageCmd(ctx context.Context) {
 	fmt.Fprintf(r.out, "  %sCounted by kodingin on this machine. Use /usage-credit for the account balance.%s\n\n", dim, reset)
 }
 
-// usageCreditCmd: "/usage-credit" shows portal credit, "login" saves a portal cookie, "logout" clears it.
+// usageCreditCmd: "/usage-credit" shows the Helipod AI balance and spend,
+// "login" saves a Helipod API key, "logout" clears it.
 func (r *REPL) usageCreditCmd(ctx context.Context, arg string) {
 	if r.credit == nil {
 		fmt.Fprintf(r.out, "%scredit lookup is not available%s\n", red, reset)
 		return
 	}
-	// pending is a newly pasted cookie; it is saved only after the portal accepts it.
+	// pending is a newly pasted key; it is saved only after Helipod accepts it.
 	var pending string
 	switch {
 	case arg == "logout":
-		r.credit.SetCookie("")
+		r.credit.SetKey("")
 		if r.saveSettings != nil {
-			if _, err := r.saveSettings(map[string]string{portalCookieKey: ""}); err != nil {
+			if _, err := r.saveSettings(map[string]string{managementKeyName: ""}); err != nil {
 				fmt.Fprintf(r.out, "%s✗ %v%s\n", red, err, reset)
 				return
 			}
 		}
-		fmt.Fprintf(r.out, "%s✓ portal session removed%s\n", green, reset)
+		fmt.Fprintf(r.out, "%s✓ Helipod API key removed%s\n", green, reset)
 		return
 	case arg == "login":
-		pending = r.portalLogin()
+		pending = r.managementLogin()
 		if pending == "" {
 			return
 		}
 	case arg != "":
-		fmt.Fprintf(r.out, "%susage: /usage-credit [login|logout]. Paste the cookie at the hidden prompt, not on the command line.%s\n", yellow, reset)
+		fmt.Fprintf(r.out, "%susage: /usage-credit [login|logout]. Paste the key at the hidden prompt, not on the command line.%s\n", yellow, reset)
 		return
-	case !r.credit.HasCookie():
-		fmt.Fprintf(r.out, "  tokenizer.id shows credit only to a logged-in portal session, not to the API key.\n")
-		pending = r.portalLogin()
+	case !r.credit.HasKey():
+		fmt.Fprintf(r.out, "  Helipod shows the AI balance through its Management API, which needs a Helipod API key (hel_...), not the AI key.\n")
+		pending = r.managementLogin()
 		if pending == "" {
 			return
 		}
@@ -135,116 +137,96 @@ func (r *REPL) usageCreditCmd(ctx context.Context, arg string) {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	rep, err := r.credit.Credit(ctx, 30)
-	if errors.Is(err, credit.ErrNoSession) {
+	rep, err := r.credit.Credit(ctx)
+	if errors.Is(err, credit.ErrNoKey) {
 		if pending != "" {
-			r.credit.SetCookie("")
-			fmt.Fprintf(r.out, "  %s✗ the portal rejected that cookie, nothing saved. Copy it again from a logged-in tab.%s\n", red, reset)
+			r.credit.SetKey("")
+			fmt.Fprintf(r.out, "  %s✗ Helipod rejected that key, nothing saved.%s\n", red, reset)
 			return
 		}
-		fmt.Fprintf(r.out, "  %s✗ portal session missing or expired. Run /usage-credit login with a fresh cookie.%s\n", red, reset)
+		fmt.Fprintf(r.out, "  %s✗ Helipod API key missing, revoked or expired. Run /usage-credit login with a valid key.%s\n", red, reset)
 		return
 	}
 	if err != nil {
+		if pending != "" {
+			r.credit.SetKey("")
+			err = fmt.Errorf("%w (nothing saved)", err)
+		}
 		fmt.Fprintf(r.out, "  %s✗ %v%s\n", red, err, reset)
 		return
 	}
 	if pending != "" {
-		r.savePortalCookie(pending)
+		r.saveManagementKey(pending)
 	}
 	r.printCredit(rep)
 }
 
-// portalLogin asks for a cookie and applies it to this session only. It returns "" when nothing usable was pasted.
-func (r *REPL) portalLogin() string {
-	fmt.Fprintf(r.out, "  %sIn a browser logged in to tokenizer.id: DevTools → Network → open any /portal/api request → Request Headers → copy the Cookie value.%s\n", dim, reset)
-	v, err := r.askInput("  paste portal Cookie (hidden): ", true)
+// managementLogin asks for a Helipod API key and applies it to this session only. It returns "" when nothing usable was pasted.
+func (r *REPL) managementLogin() string {
+	fmt.Fprintf(r.out, "  %sCreate one at https://helipod.io/project → Settings → API keys: whole account, with the AI API product ticked.%s\n", dim, reset)
+	v, err := r.askInput("  paste Helipod API key (hidden): ", true)
 	if err != nil {
 		return ""
 	}
-	cookie := strings.TrimSpace(v)
-	if strings.HasPrefix(strings.ToLower(cookie), "cookie:") {
-		cookie = strings.TrimSpace(cookie[len("cookie:"):])
-	}
-	if cookie == "" || !strings.Contains(cookie, "=") || strings.ContainsAny(cookie, "\r\n") {
-		fmt.Fprintf(r.out, "  %s✗ that does not look like a Cookie header (expected name=value), nothing saved%s\n", red, reset)
+	key := strings.TrimSpace(v)
+	switch {
+	case strings.HasPrefix(key, "hel_ai_"):
+		fmt.Fprintf(r.out, "  %s✗ that is an AI Gateway key (hel_ai_...); the balance needs a Helipod API key (hel_...). Nothing saved%s\n", red, reset)
+		return ""
+	case !strings.HasPrefix(key, "hel_") || strings.ContainsAny(key, " \t\r\n"):
+		fmt.Fprintf(r.out, "  %s✗ that does not look like a Helipod API key (expected hel_...), nothing saved%s\n", red, reset)
 		return ""
 	}
-	r.credit.SetCookie(cookie)
-	return cookie
+	r.credit.SetKey(key)
+	return key
 }
 
-func (r *REPL) savePortalCookie(cookie string) {
+func (r *REPL) saveManagementKey(key string) {
 	if r.saveSettings == nil {
 		return
 	}
-	path, err := r.saveSettings(map[string]string{portalCookieKey: cookie})
+	path, err := r.saveSettings(map[string]string{managementKeyName: key})
 	if err != nil {
 		fmt.Fprintf(r.out, "  %s✗ save failed (used for this session only): %v%s\n", red, err, reset)
 		return
 	}
-	fmt.Fprintf(r.out, "  %s✓ portal session saved to %s (mode 600)%s\n", green, path, reset)
+	fmt.Fprintf(r.out, "  %s✓ Helipod API key saved to %s (mode 600)%s\n", green, path, reset)
 }
 
 func (r *REPL) printCredit(rep credit.Report) {
-	fmt.Fprintf(r.out, "\n%sAccount credit%s %s(tokenizer.id portal)%s\n", bold, reset, dim, reset)
-	fmt.Fprintf(r.out, "  This month   %s · %d requests\n", usd(rep.MonthCostUSD), rep.MonthRequests)
-
-	var req, in, out int64
-	var cost float64
-	for _, d := range rep.Daily {
-		req, in, out, cost = req+d.Requests, in+d.PromptTokens, out+d.CompletionTokens, cost+d.CostUSD
-	}
-	fmt.Fprintf(r.out, "  Last %d days %s · %d requests · %s in / %s out\n", rep.Days, usd(cost), req, compact(int(in)), compact(int(out)))
-
-	fmt.Fprintf(r.out, "\n%sLimits%s\n", bold, reset)
-	if len(rep.Budgets) == 0 {
-		fmt.Fprintf(r.out, "  %sUnrestricted. No budget limits on this key.%s\n", green, reset)
-	}
-	for _, b := range rep.Budgets {
-		name := "All-time"
-		if b.Period != "total" && b.Period != "" {
-			name = strings.ToUpper(b.Period[:1]) + b.Period[1:]
+	cur := func(v float64) string { return money(rep.Currency, v) }
+	fmt.Fprintf(r.out, "\n%sAI balance%s %s(Helipod)%s\n", bold, reset, dim, reset)
+	if b := rep.Balance; b != nil {
+		col := green
+		if b.Available <= 0 {
+			col = red
 		}
-		flag := ""
-		if b.Alert {
-			flag = " " + red + "EXCEEDED" + reset
-		}
-		fmt.Fprintf(r.out, "  %s limit%s\n", name, flag)
-		if b.LimitTokens > 0 {
-			fmt.Fprintf(r.out, "    tokens  %s %s / %s · %s left\n", bar(b.TokensPctUsed, b.Alert), compact(int(b.TokensUsed)), compact(int(b.LimitTokens)), compact(int(b.TokensRemaining)))
-		}
-		if b.LimitUSD > 0 {
-			fmt.Fprintf(r.out, "    spend   %s %s / %s · %s left\n", bar(b.USDPctUsed, b.Alert), usd(b.SpentUSD), usd(b.LimitUSD), usd(b.USDRemaining))
-		}
+		fmt.Fprintf(r.out, "  Available    %s%s%s\n", col, cur(b.Available), reset)
+		fmt.Fprintf(r.out, "  %sbalance %s · free credit %s · held %s · wallet %s%s\n", dim, cur(b.Balance), cur(b.FreeCredit), cur(b.Held), cur(b.Wallet), reset)
+	} else {
+		fmt.Fprintf(r.out, "  %snot shown: %s%s\n", yellow, rep.BalanceNote, reset)
 	}
 
-	if p := rep.Package; p != nil && p.Exists {
-		pct := 0.0
-		if p.LimitTokens > 0 {
-			pct = float64(p.UsedTokens) / float64(p.LimitTokens) * 100
-		}
-		fmt.Fprintf(r.out, "\n%sToken package%s %s\n", bold, reset, p.PlanName)
-		fmt.Fprintf(r.out, "    tokens  %s %s / %s · %s left\n", bar(pct, false), compact(int(p.UsedTokens)), compact(int(p.LimitTokens)), compact(int(p.Remaining())))
-		if !p.ExpiresAt.IsZero() {
-			fmt.Fprintf(r.out, "    expires %s\n", p.ExpiresAt.Local().Format("2006-01-02 15:04"))
-		}
+	fmt.Fprintf(r.out, "\n%sThis month%s %s", bold, reset, cur(rep.MonthCharge))
+	if rep.MonthSaved > 0 {
+		fmt.Fprintf(r.out, " %s(saved %s)%s", green, cur(rep.MonthSaved), reset)
 	}
 	fmt.Fprintln(r.out)
-}
-
-// bar renders a 20-cell meter coloured by how much is used.
-func bar(pct float64, alert bool) string {
-	pct = min(max(pct, 0), 100)
-	n := int(pct/5 + 0.5)
-	col := green
-	switch {
-	case alert || pct >= 90:
-		col = red
-	case pct >= 70:
-		col = yellow
+	if len(rep.MonthModels) == 0 {
+		fmt.Fprintf(r.out, "  %sno requests yet%s\n", dim, reset)
+	} else {
+		rows := [][]string{{"MODEL", "REQUESTS", "INPUT", "CACHED", "OUTPUT", "CHARGE"}}
+		for _, m := range rep.MonthModels {
+			rows = append(rows, []string{m.Model, fmt.Sprint(m.Requests), compact(int(m.Input)), compact(int(m.Cached)), compact(int(m.Output)), cur(m.Charge)})
+		}
+		r.table(rows, false)
 	}
-	return fmt.Sprintf("%s%s%s%s %3.0f%%", col, strings.Repeat("█", n), dim+strings.Repeat("░", 20-n), reset, pct)
+
+	if p := rep.Period; p != nil {
+		fmt.Fprintf(r.out, "\n%sLast %d days%s %s · %d requests (%d errors) · %s in / %s out\n", bold, p.Days, reset,
+			cur(p.Charge), p.Requests, p.Errors, compact(int(p.Input)), compact(int(p.Output)))
+	}
+	fmt.Fprintln(r.out)
 }
 
 func compact(n int) string {
@@ -259,7 +241,29 @@ func compact(n int) string {
 	return fmt.Sprint(n)
 }
 
-func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
+// money formats an amount. IDR uses Indonesian grouping (Rp 15.230), with two
+// decimals only below Rp 10 since small requests cost fractions of a rupiah.
+func money(currency string, v float64) string {
+	if currency != "" && currency != "IDR" {
+		return fmt.Sprintf("%s %.2f", currency, v)
+	}
+	sign := ""
+	if v < 0 {
+		sign, v = "-", -v
+	}
+	if v > 0 && v < 10 {
+		return sign + "Rp " + strings.Replace(fmt.Sprintf("%.2f", v), ".", ",", 1)
+	}
+	digits := fmt.Sprintf("%.0f", math.Round(v))
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(c)
+	}
+	return sign + "Rp " + b.String()
+}
 
 // table prints rows with the first column left-aligned and numbers right-aligned.
 // When lastLeft is set the final column is text and left-aligned too. The first row is a dim header.
