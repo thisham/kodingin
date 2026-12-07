@@ -2,9 +2,9 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
-## Unreleased
+## 0.7.0 (2026-12-08)
 
-- Add a VS Code extension under `vscode-extension/` that drives the CLI: chat webview, editor/selection context, streaming output, cancel and timeouts, harness JSON traces, and an optional go check task. Build the VSIX with `npm run package` in that directory.
+- Add a VS Code extension under `vscode-extension/` that drives the CLI: chat webview, editor/selection context, streaming output, cancel and timeouts, harness JSON traces, and an optional go check task. Build the VSIX with `npm run package` in that directory. The extension has its own version (`0.1.0`), independent of the CLI version.
 
 ## 0.6.0 (2026-12-08)
 
