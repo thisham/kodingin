@@ -1,0 +1,161 @@
+{
+  "name": "kodingin",
+  "displayName": "kodingin",
+  "description": "Go/DDD coding agent powered by the kodingin CLI (Helipod AI Gateway).",
+  "version": "0.1.0",
+  "publisher": "thisham",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Machine Learning",
+    "Other"
+  ],
+  "keywords": [
+    "go",
+    "agent",
+    "coding agent",
+    "ddd",
+    "helipod"
+  ],
+  "activationEvents": [
+    "onLanguage:go",
+    "workspaceContains:go.mod",
+    "onView:kodingin.chatView"
+  ],
+  "main": "./dist/extension.js",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thisham/kodingin.git",
+    "directory": "vscode-extension"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "kodingin.openChat",
+        "title": "kodingin: Open Chat"
+      },
+      {
+        "command": "kodingin.ask",
+        "title": "kodingin: Ask About This Workspace"
+      },
+      {
+        "command": "kodingin.askAboutSelection",
+        "title": "kodingin: Ask About Selection"
+      },
+      {
+        "command": "kodingin.harness",
+        "title": "kodingin: Run Harness"
+      },
+      {
+        "command": "kodingin.cancel",
+        "title": "kodingin: Cancel Run"
+      },
+      {
+        "command": "kodingin.clear",
+        "title": "kodingin: Clear Transcript"
+      },
+      {
+        "command": "kodingin.openReport",
+        "title": "kodingin: Open Last Harness Report"
+      },
+      {
+        "command": "kodingin.checkCLI",
+        "title": "kodingin: Check CLI"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "kodingin.askAboutSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@90"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "kodingin.askAboutSelection",
+          "when": "editorHasSelection"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "kodingin.openChat",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k"
+      }
+    ],
+    "configuration": {
+      "title": "kodingin",
+      "properties": {
+        "kodingin.cliPath": {
+          "type": "string",
+          "default": "kodingin",
+          "description": "Path to the kodingin binary, or its name if it is on PATH. The CLI reads KODINGIN_API_KEY from the environment or ~/.config/kodingin/env."
+        },
+        "kodingin.model": {
+          "type": "string",
+          "default": "",
+          "description": "Optional model id passed with -model. Empty uses the CLI's configured default (hy4)."
+        },
+        "kodingin.autoApprove": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pass -yes so writes and shell commands are auto-approved. When off the CLI reads EOF on its approval prompt and denies dangerous tools (read-only run); review changes with Git."
+        },
+        "kodingin.timeoutSeconds": {
+          "type": "number",
+          "default": 600,
+          "minimum": 10,
+          "description": "Maximum seconds for a single CLI run."
+        },
+        "kodingin.harness": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run prompts with -harness and emit a JSON trace (stored as an untitled document). Harness mode always auto-approves tools."
+        },
+        "kodingin.runGoCheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the go_check VS Code task after a successful run."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "kodingin",
+          "title": "kodingin",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "kodingin": [
+        {
+          "type": "webview",
+          "id": "kodingin.chatView",
+          "name": "Chat",
+          "contextualTitle": "kodingin"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "test": "npm run compile && node --test dist/test/run.js",
+    "watch": "tsc -p ./ -w",
+    "package": "npm run compile && vsce package --no-dependencies --out ../kodingin.vsix",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.85.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}

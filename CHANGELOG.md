@@ -2,6 +2,10 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
+## Unreleased
+
+- Add a VS Code extension under `vscode-extension/` that drives the CLI: chat webview, editor/selection context, streaming output, cancel and timeouts, harness JSON traces, and an optional go check task. Build the VSIX with `npm run package` in that directory.
+
 ## 0.6.0 (2026-12-08)
 
 - **Breaking:** switch the default provider from tokenizer.id to the Helipod AI Gateway: the default endpoint is `https://ai.helipod.io/v1` and the default model is `hy4`. Migration: set `KODINGIN_API_KEY` to a Helipod AI key (`hel_ai_...`). Saved `KODINGIN_BASE_URL` and `KODINGIN_MODEL` values still take precedence; to keep using tokenizer.id, save `KODINGIN_BASE_URL=https://tokenizer.id/v1` and your previous model.

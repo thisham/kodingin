@@ -23,6 +23,8 @@ The welcome screen shows the version, model, workspace, and approval mode. Each 
 
 Use `./kodingin --version` to check the version without an API key. Redirected output has no ANSI styling. Set `NO_COLOR=1` to disable color in a terminal.
 
+A VS Code extension that drives the CLI lives in [vscode-extension/](vscode-extension/README.md); build the installable VSIX with `cd vscode-extension && npm install && npm run package`.
+
 Commit messages follow **Conventional Commits** and releases follow **Semantic Versioning**. See [CONTRIBUTING.md](CONTRIBUTING.md) for commit types and release steps, and [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Layout (the agent's own code is DDD too)
