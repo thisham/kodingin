@@ -2,6 +2,11 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
+## 0.9.0 (2026-12-08)
+
+- Render assistant answers as markdown in the terminal REPL (headings, lists, quotes, tables, inline code, fenced code). The VS Code chat view renders the same markdown, including streaming output and fenced code blocks.
+- Show word-level change comparisons in tool approval previews and fenced ```diff answers: red background for deleted text, green for inserted text, unchanged words neutral. Plain/redirected output emits fenced diff blocks so the VS Code extension can render the same comparison.
+
 ## 0.8.0 (2026-12-08)
 
 - Add `/agents` to list all agents: the active agent's model, step limit, tools and approval mode, plus the agent backends available from the gateway. `/agents <id>` switches backend; `/model` remains an alias.

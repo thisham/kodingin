@@ -2,6 +2,11 @@
 
 Versions follow Semantic Versioning. This version is independent of the kodingin CLI version.
 
+## 0.2.0 (2026-12-08)
+
+- Render assistant answers as markdown (headings, lists, quotes, tables, links, inline and fenced code).
+- Show word-level change comparisons for code edits: red background for deleted text, green for inserted text, neutral for unchanged words.
+
 ## 0.1.0
 
 - Chat webview (activity bar) that streams `kodingin -p` output, with prompt history in the transcript.

@@ -47,6 +47,8 @@ export function testCleanOutput(): void {
     { name: 'trim', input: '  hello  ', want: 'hello' },
     { name: 'collapse blank lines', input: 'a\n\n\n\nb', want: 'a\n\nb' },
     { name: 'empty', input: '\n\n', want: '' },
+    { name: 'preserve diff fence', input: 'before\n\n```diff\n-old\n\n+new\n```\n\nafter', want: 'before\n\n```diff\n-old\n\n+new\n```\n\nafter' },
+    { name: 'collapse outside fence', input: 'a\n\n\n\n```go\nx\n```\n\n\n\nb', want: 'a\n\n```go\nx\n```\n\nb' },
   ];
   for (const tt of cases) {
     assert.equal(provider().cleanOutput(tt.input), tt.want, tt.name);
@@ -62,5 +64,21 @@ export function testCLISucceeded(): void {
   ];
   for (const tt of cases) {
     assert.equal(provider().cliSucceeded(tt.stderr), tt.want, tt.name);
+  }
+}
+
+/** The embedded webview HTML/CSS must contain the markdown and diff hooks. */
+export function testMarkdownWebView(): void {
+  const html = provider().webviewHTML();
+  for (const want of [
+    'renderMarkdown',
+    '.diff-line.del',
+    'rgba(255, 60, 60',
+    '.diff-line.ins',
+    'rgba(40, 200, 80',
+    'h1, .entry .body h2',
+    'code.open',
+  ]) {
+    assert.ok(html.includes(want), `webview missing ${want}`);
   }
 }

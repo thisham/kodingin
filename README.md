@@ -21,7 +21,9 @@ REPL: `/help`, `/status`, `/resume [n]`, `/compact [focus]`, `/history [n]`, `/u
 
 In an interactive terminal, the REPL opens a full-screen transcript with the input pinned at the bottom. Scroll the output with the mouse wheel, Page Up/Page Down, Shift+↑/↓ (or ↑/↓ while the input is empty), and Ctrl+Home for the top; Esc or Ctrl+End jumps back to the latest output. While scrolled up, the divider shows how many lines are below. Mouse capture takes over click-and-drag selection (hold Option in iTerm2 or Fn in Terminal.app to select), and `KODINGIN_NO_MOUSE=1` turns it off. Ctrl-D on an empty prompt exits. Tool approvals and hidden API-key entry appear on the bottom row. Piped input, redirected output, and `TERM=dumb` use the line-based REPL.
 
-The welcome screen shows the version, model, workspace, and approval mode. Each turn reports elapsed time, token usage, and session totals. Tool output uses compact previews. Approval requires `y` (once), `n` (deny, the default), or `a` (auto-approve for the session).
+The welcome screen shows the version, model, workspace, and approval mode. Each turn reports elapsed time, token usage, and session totals. Assistant answers are rendered as markdown (headings, lists, quotes, tables, inline code, fenced code). Tool output uses compact previews. Approval requires `y` (once), `n` (deny, the default), or `a` (auto-approve for the session).
+
+Write and edit previews show a word-level comparison: deleted words have a red background and inserted words a green one; shared words keep the default background. Fenced ```diff blocks in answers get the same treatment. When stdout is redirected or unstyled, the comparison is emitted as a fenced ```diff block for the VS Code extension to render.
 
 Use `./kodingin --version` to check the version without an API key. Redirected output has no ANSI styling. Set `NO_COLOR=1` to disable color in a terminal.
 
@@ -38,7 +40,7 @@ Commit messages follow **Conventional Commits** and releases follow **Semantic V
     internal/infrastructure/llm   OpenAI-compatible adapter (Helipod AI Gateway)
     internal/infrastructure/helipod  Helipod Management API client for /usage-credit
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
-    internal/interfaces/cli       REPL, colours, diff preview, approval prompts
+    internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts
 
 ## Usage and credit
 

@@ -20,7 +20,7 @@ type plainOutput struct{ io.Writer }
 
 func (w plainOutput) Write(p []byte) (int, error) {
 	text := string(p)
-	for _, style := range []string{reset, bold, dim, red, green, yellow, cyan, mag} {
+	for _, style := range terminalStyles {
 		text = strings.ReplaceAll(text, style, "")
 	}
 	n, err := io.WriteString(w.Writer, text)

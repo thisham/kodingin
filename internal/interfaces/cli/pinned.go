@@ -663,6 +663,16 @@ func (m *pinned) View() string {
 	return m.transcript.View() + "\n" + divider + "\n" + footer
 }
 
+// isTerminalStyle reports whether seq is one of the SGR styles the CLI emits.
+func isTerminalStyle(seq string) bool {
+	for _, style := range terminalStyles {
+		if seq == style {
+			return true
+		}
+	}
+	return false
+}
+
 // terminalText allows the REPL's styles but filters cursor movement and other
 // terminal commands from model and tool output before it enters the viewport.
 func terminalText(text string, color bool) string {
@@ -674,14 +684,14 @@ func terminalText(text string, color bool) string {
 			break
 		}
 		text = text[n:]
-		switch seq {
-		case reset, bold, dim, red, green, yellow, cyan, mag:
+		switch {
+		case isTerminalStyle(seq):
 			if color {
 				b.WriteString(seq)
 			}
-		case "\t":
+		case seq == "\t":
 			b.WriteString("    ")
-		case "\n":
+		case seq == "\n":
 			b.WriteByte('\n')
 		default:
 			if strings.IndexFunc(seq, unicode.IsControl) == -1 {

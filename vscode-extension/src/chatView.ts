@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { probeCLI, readSettings, runCLI, workspaceRoot } from './cli';
 import { editorContext, withContext, type PromptContext } from './context';
+import { renderMarkdown } from './markdown';
 
 type Role = 'user' | 'agent' | 'status' | 'error' | 'report';
 type WebviewMessage =
@@ -190,7 +191,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   cleanOutput(stdout: string): string {
     // One-shot mode writes tool previews and the assistant text to stdout.
-    return stdout.replace(/\n{3,}/g, '\n\n').trim();
+    // Fenced diff blocks carry -/+ lines: collapse blank lines only outside
+    // fences so the comparison stays intact.
+    const parts = stdout.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g);
+    return parts
+      .map((part, i) => (i % 2 === 1 ? part : part.replace(/\n{3,}/g, '\n\n')))
+      .join('')
+      .trim();
   }
 
   /** Returns the JSON trace from harness stdout, or undefined if there is none. */
@@ -263,7 +270,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     } else {
       this.add('error', `CLI check failed: ${result.output}`);
       void vscode.window.showErrorMessage(
-        `kodingin CLI not found at "${settings.cliPath}". Build it with 'go install github.com/thisham/kodingin/cmd/kodingin@v0.6.0' or set kodingin.cliPath.`,
+        `kodingin CLI not found at "${settings.cliPath}". Build it with 'go install github.com/thisham/kodingin/cmd/kodingin@v0.9.0' or set kodingin.cliPath.`,
       );
     }
   }
@@ -287,6 +294,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     void this.view?.webview.postMessage(message);
   }
 
+  /** Exposed for tests so the generated webview can be checked without a host. */
+  webviewHTML(): string {
+    return this.html({ cspSource: 'vscode-resource:' } as vscode.Webview);
+  }
+
   private html(webview: vscode.Webview): string {
     const nonce = Array.from({ length: 32 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
     const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
@@ -301,13 +313,44 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   :root { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
   body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
   #log { flex: 1; overflow-y: auto; padding: 8px 10px; }
-  .entry { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+  .entry { margin: 0 0 10px; word-break: break-word; line-height: 1.45; }
   .entry .who { display: block; font-size: 0.85em; opacity: 0.7; margin-bottom: 2px; }
+  .entry .body { display: block; }
+  .entry .body > :first-child { margin-top: 0; }
+  .entry .body > :last-child { margin-bottom: 0; }
+  .entry .body p { margin: 0 0 8px; white-space: pre-wrap; }
+  .entry .body h1, .entry .body h2, .entry .body h3,
+  .entry .body h4, .entry .body h5, .entry .body h6 { margin: 8px 0 4px; font-size: 1.05em; }
+  .entry .body ul, .entry .body ol { margin: 4px 0 8px; padding-left: 20px; }
+  .entry .body li { margin: 2px 0; }
+  .entry .body blockquote { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--vscode-panel-border); opacity: 0.85; }
+  .entry .body hr { border: 0; border-top: 1px solid var(--vscode-panel-border); margin: 8px 0; }
+  .entry .body code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: 1px 3px; border-radius: 2px; }
+  .entry .body .md-link { color: var(--vscode-textLink-foreground); }
+  .entry .body .md-url { opacity: 0.65; }
+  .entry .body .md-row { white-space: nowrap; overflow-x: auto; }
+  .entry .body .md-sep { opacity: 0.45; padding: 0 6px; }
+  .entry .body .code { margin: 6px 0; border: 1px solid var(--vscode-panel-border); border-radius: 3px; overflow: hidden; }
+  .entry .body .code-label { display: block; font-size: 0.8em; opacity: 0.65; padding: 2px 6px; }
+  .entry .body pre { margin: 0; padding: 6px; overflow-x: auto; }
+  .entry .body pre code { background: none; padding: 0; }
+  .entry .body .diff { margin: 6px 0; font-family: var(--vscode-editor-font-family); font-size: 0.92em; border: 1px solid var(--vscode-panel-border); border-radius: 3px; overflow-x: auto; }
+  .entry .body .diff-line { display: flex; white-space: pre; min-height: 1.3em; }
+  .entry .body .diff-line .sign { flex: 0 0 1.4em; text-align: center; opacity: 0.8; user-select: none; }
+  .entry .body .diff-line .body { flex: 1; }
+  .entry .body .diff-line.del, .entry .body .diff-line.del .sign { background: var(--vscode-diffEditor-removedTextBackground, rgba(255, 0, 0, 0.25)); }
+  .entry .body .diff-line.ins, .entry .body .diff-line.ins .sign { background: var(--vscode-diffEditor-insertedTextBackground, rgba(0, 255, 0, 0.2)); }
+  .entry .body .diff-line.del .del { background: rgba(255, 60, 60, 0.55); }
+  .entry .body .diff-line.ins .ins { background: rgba(40, 200, 80, 0.5); }
+  .entry .body .diff-line .same { background: transparent; }
+  .entry .body .diff-line.meta { opacity: 0.8; color: var(--vscode-descriptionForeground); }
+  .entry .body .diff-line.context { opacity: 0.7; }
   .user { border-left: 3px solid var(--vscode-charts-blue); padding-left: 8px; }
   .agent { border-left: 3px solid var(--vscode-charts-green); padding-left: 8px; }
   .status, .report { border-left: 3px solid var(--vscode-charts-yellow); padding-left: 8px; opacity: 0.9; }
   .error { border-left: 3px solid var(--vscode-charts-red); padding-left: 8px; }
-  .stream { font-family: var(--vscode-editor-font-family); font-size: 0.92em; white-space: pre-wrap; }
+  .stream { border-bottom: 1px dashed var(--vscode-panel-border); padding-bottom: 6px; }
+  .entry .body .code.open { opacity: 0.8; }
   #foot { border-top: 1px solid var(--vscode-panel-border); padding: 8px 10px; }
   #prompt { width: 100%; box-sizing: border-box; resize: vertical; min-height: 54px; max-height: 180px;
     background: var(--vscode-input-background); color: var(--vscode-input-foreground);
@@ -343,6 +386,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   const contextBox = document.getElementById('context');
   const hint = document.getElementById('hint');
   let streamEl = null;
+  let streamed = '';
 
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -351,8 +395,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const div = document.createElement('div');
     div.className = 'entry ' + entry.role;
     const names = { user: 'You', agent: 'kodingin', status: 'Note', error: 'Error', report: 'Harness' };
-    div.innerHTML = '<span class="who">' + (names[entry.role] || entry.role) + '</span><span class="body">' + escapeHtml(entry.text) + '</span>';
+    // Agent answers are markdown; prompts, errors and notes stay verbatim.
+    const body = entry.role === 'agent' ? renderMarkdown(String(entry.text)) : escapeHtml(String(entry.text));
+    div.innerHTML = '<span class="who">' + (names[entry.role] || entry.role) + '</span><span class="body">' + body + '</span>';
     log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+  }
+  function renderStream() {
+    // Complete markdown blocks are rendered; an open fence is shown as plain
+    // code until its closing fence arrives.
+    streamEl.innerHTML = renderMarkdown(streamed, true);
     log.scrollTop = log.scrollHeight;
   }
   function setBusy(busy) {
@@ -373,26 +425,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     } else if (m.type === 'reset') {
       log.replaceChildren();
       streamEl = null;
+      streamed = '';
     } else if (m.type === 'start') {
       harness = m.harness;
+      streamed = '';
       streamEl = document.createElement('div');
-      streamEl.className = 'entry stream';
+      streamEl.className = 'entry agent stream';
       log.appendChild(streamEl);
       setBusy(true);
     } else if (m.type === 'chunk') {
       if (streamEl && m.stream === 'stdout') {
-        streamEl.textContent += m.text;
-        log.scrollTop = log.scrollHeight;
+        streamed += m.text;
+        renderStream();
       }
     } else if (m.type === 'taskStarted') {
       hint.textContent = 'working… · go check running';
     } else if (m.type === 'cancelling') {
       hint.textContent = 'cancelling…';
     } else if (m.type === 'entry') {
-      if (streamEl) { streamEl.remove(); streamEl = null; }
+      if (streamEl) { streamEl.remove(); streamEl = null; streamed = ''; }
       append(m.entry);
     } else if (m.type === 'done') {
-      if (streamEl) { streamEl.remove(); streamEl = null; }
+      if (streamEl) { streamEl.remove(); streamEl = null; streamed = ''; }
       append({ role: m.ok ? 'status' : 'error', text: m.ok ? 'Done.' : 'Stopped.' });
       setBusy(false);
       prompt.focus();

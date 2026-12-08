@@ -257,7 +257,20 @@ func (r *REPL) footer() {
 
 // ---- application.Observer
 
-func (r *REPL) OnAssistantText(text string) { fmt.Fprintf(r.out, "\n%s\n\n", text) }
+func (r *REPL) OnAssistantText(text string) {
+	body := text
+	if !r.plain() {
+		body = renderMarkdown(text)
+	}
+	fmt.Fprintf(r.out, "\n%s\n\n", body)
+}
+
+// plain reports whether output is going through a style-stripping writer
+// (redirected stdout, NO_COLOR or TERM=dumb), as the VS Code extension does.
+func (r *REPL) plain() bool {
+	_, ok := r.out.(plainOutput)
+	return ok
+}
 
 func (r *REPL) OnToolCall(c conversation.ToolCall) {
 	fmt.Fprintf(r.out, "%s⏺ %s%s %s%s%s\n", cyan, c.Name, reset, dim, summarize(c.Arguments), reset)
@@ -332,20 +345,25 @@ func (r *REPL) preview(c conversation.ToolCall) {
 	case "run_shell":
 		fmt.Fprintf(r.out, "  %s$ %v%s\n", yellow, a["command"], reset)
 	case "edit_file":
-		for _, l := range strings.Split(fmt.Sprint(a["old_string"]), "\n") {
-			fmt.Fprintf(r.out, "  %s- %s%s\n", red, l, reset)
-		}
-		for _, l := range strings.Split(fmt.Sprint(a["new_string"]), "\n") {
-			fmt.Fprintf(r.out, "  %s+ %s%s\n", green, l, reset)
+		old, new := fmt.Sprint(a["old_string"]), fmt.Sprint(a["new_string"])
+		if r.plain() {
+			fmt.Fprintf(r.out, "%s\n", diffFence(old, new))
+		} else {
+			fmt.Fprintf(r.out, "%s\n", renderChange(old, new))
 		}
 	case "write_file":
 		lines := strings.Split(fmt.Sprint(a["content"]), "\n")
-		for i, l := range lines {
-			if i == 15 {
-				fmt.Fprintf(r.out, "  %s  … %d more lines%s\n", dim, len(lines)-15, reset)
-				break
-			}
-			fmt.Fprintf(r.out, "  %s+ %s%s\n", green, l, reset)
+		show := lines
+		if len(show) > 15 {
+			show = show[:15]
+		}
+		if r.plain() {
+			fmt.Fprintf(r.out, "%s\n", additionsFence(show))
+		} else {
+			fmt.Fprint(r.out, renderAdditions(strings.Join(show, "\n"))+"\n")
+		}
+		if len(lines) > 15 {
+			fmt.Fprintf(r.out, "  %s  … %d more lines%s\n", dim, len(lines)-15, reset)
 		}
 	}
 }
