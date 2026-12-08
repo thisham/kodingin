@@ -97,11 +97,11 @@ func (r *REPL) status() {
 	if r.autoApprove {
 		mode = "auto-approve writes and shell"
 	}
-	fmt.Fprintf(r.out, "  Model      %s\n  Workspace  %s\n  Approval   %s\n  Session    %d input / %d output tokens\n", r.model, r.workdir, mode, r.tokIn, r.tokOut)
+	fmt.Fprintf(r.out, "  Model      %s\n  Workspace  %s\n  Approval   %s\n  Steps      %s\n  Session    %d input / %d output tokens\n", r.model, r.workdir, mode, r.stepLabel(), r.tokIn, r.tokOut)
 }
 
 func (r *REPL) help() {
-	fmt.Fprintf(r.out, "\n%sConversation%s\n  /clear             Start a new conversation (the old one stays saved)\n  /resume [n]        List saved sessions or continue one\n  /compact [focus]   Summarise the conversation to free context\n  /status            Show model, workspace, approvals and usage\n  /history [n]       Recent prompts across sessions (default 20)\n  /usage             Token usage this session and saved history\n  /usage-credit      Account credit and limits (login|logout)\n  /version           Show application version\n  /exit              Quit (also /quit)\n\n%sConfiguration%s\n  /model [id]        List models or switch model\n  /api-key           Show masked key and check access\n  /api-key-set       Save a key using hidden input\n  /setup             Configure the saved endpoint and model\n  /yolo              Toggle approval prompts\n\n%sInput%s\n  Enter sends. Alt+Enter or Ctrl-J inserts a newline.\n  End a line with \\ to continue on the next line. Esc cancels; Ctrl-D exits.\n\n%sScrolling%s\n  Mouse wheel, PgUp/PgDn, Shift+↑/↓, Ctrl+Home. Esc cancels or jumps to latest output.\n  ↑/↓ navigate prompt history. KODINGIN_NO_MOUSE=1 disables mouse capture.\n\n", bold, reset, bold, reset, bold, reset, bold, reset)
+	fmt.Fprintf(r.out, "\n%sConversation%s\n  /clear             Start a new conversation (the old one stays saved)\n  /resume [n]        List saved sessions or continue one\n  /compact [focus]   Summarise the conversation to free context\n  /status            Show model, workspace, approvals and usage\n  /history [n]       Recent prompts across sessions (default 20)\n  /usage             Token usage this session and saved history\n  /usage-credit      Account credit and limits (login|logout)\n  /version           Show application version\n  /agents [id]       List all agents or switch the agent backend\n  /exit              Quit (also /quit)\n\n%sConfiguration%s\n  /model [id]        Alias for /agents (list or switch)\n  /api-key           Show masked key and check access\n  /api-key-set       Save a key using hidden input\n  /setup             Configure the saved endpoint and model\n  /yolo              Toggle approval prompts\n  /unlisteps-on      Turn off the per-turn step cap\n  /unlisteps-off     Restore the configured step cap\n\n%sInput%s\n  Enter sends. Alt+Enter or Ctrl-J inserts a newline.\n  End a line with \\ to continue on the next line. Esc cancels; Ctrl-D exits.\n\n%sScrolling%s\n  Mouse wheel, PgUp/PgDn, Shift+↑/↓, Ctrl+Home. Esc cancels or jumps to latest output.\n  ↑/↓ navigate prompt history. KODINGIN_NO_MOUSE=1 disables mouse capture.\n\n", bold, reset, bold, reset, bold, reset, bold, reset)
 }
 
 func (r *REPL) beginTurn() {
@@ -168,8 +168,12 @@ func (r *REPL) handleLine(ctx context.Context, line string) (exit bool) {
 		r.usageCreditCmd(ctx, strings.TrimSpace(strings.TrimPrefix(line, "/usage-credit")))
 		return false
 	}
+	if line == "/agents" || strings.HasPrefix(line, "/agents ") {
+		r.agentsCmd(ctx, strings.TrimSpace(strings.TrimPrefix(line, "/agents")))
+		return false
+	}
 	if line == "/model" || strings.HasPrefix(line, "/model ") {
-		r.modelCmd(ctx, strings.TrimSpace(strings.TrimPrefix(line, "/model")))
+		r.agentsCmd(ctx, strings.TrimSpace(strings.TrimPrefix(line, "/model")))
 		return false
 	}
 	switch line {
@@ -193,6 +197,12 @@ func (r *REPL) handleLine(ctx context.Context, line string) (exit bool) {
 	case "/yolo":
 		r.autoApprove = !r.autoApprove
 		fmt.Fprintf(r.out, "%sauto-approve: %v%s\n", yellow, r.autoApprove, reset)
+		return false
+	case "/unlisteps-on":
+		r.unlimitedStepsCmd(true)
+		return false
+	case "/unlisteps-off":
+		r.unlimitedStepsCmd(false)
 		return false
 	case "/usage":
 		r.usageCmd(ctx)
@@ -353,37 +363,6 @@ func summarize(args string) string {
 		}
 	}
 	return ""
-}
-
-// modelCmd: "/model" lists available models (current marked); "/model <id>" switches.
-func (r *REPL) modelCmd(ctx context.Context, arg string) {
-	sel, ok := r.agent.Models()
-	if !ok {
-		fmt.Fprintf(r.out, "%smodel switching not supported by this client%s\n", red, reset)
-		return
-	}
-	if arg != "" {
-		sel.SetModel(arg)
-		r.model = arg
-		fmt.Fprintf(r.out, "%smodel → %s%s\n", yellow, arg, reset)
-		return
-	}
-	fmt.Fprintf(r.out, "%scurrent: %s%s\n", bold, sel.Model(), reset)
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	ids, err := sel.ListModels(ctx)
-	if err != nil {
-		fmt.Fprintf(r.out, "%s✗ %v%s\n", red, err, reset)
-		return
-	}
-	for _, id := range ids {
-		mark := "  "
-		if id == sel.Model() {
-			mark = green + "● " + reset
-		}
-		fmt.Fprintf(r.out, "%s%s\n", mark, id)
-	}
-	fmt.Fprintf(r.out, "%sswitch with /model <id>%s\n", dim, reset)
 }
 
 // apiKeyCmd shows the masked key and verifies it with an authenticated GET /models.

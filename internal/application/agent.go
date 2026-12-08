@@ -25,6 +25,7 @@ type Agent struct {
 	tools       *tool.Registry
 	conv        *conversation.Conversation
 	maxSteps    int
+	unlimited   bool
 	maxMessages int
 }
 
@@ -38,20 +39,53 @@ func NewAgent(c llm.Client, r *tool.Registry, conv *conversation.Conversation, m
 // for long-running agents; the system prompt and complete recent turns remain.
 func (a *Agent) SetMaxMessages(limit int) { a.maxMessages = limit }
 
+// SetUnlimitedSteps disables the per-turn step cap when enabled. A turn is then
+// bounded only by its context; cancellation still relies on the caller's
+// context, so delivery layers should keep a way to interrupt a running turn.
+func (a *Agent) SetUnlimitedSteps(enabled bool) { a.unlimited = enabled }
+
+// UnlimitedSteps reports whether the per-turn step cap is disabled.
+func (a *Agent) UnlimitedSteps() bool { return a.unlimited }
+
+// MaxSteps is the configured per-turn step cap. It remains in force until
+// SetUnlimitedSteps(true) is called.
+func (a *Agent) MaxSteps() int { return a.maxSteps }
+
+// StepLabel describes the effective limit for display in /agents and /status.
+func (a *Agent) StepLabel() string {
+	if a.unlimited {
+		return "unlimited"
+	}
+	return fmt.Sprint(a.maxSteps)
+}
+
+// Tools returns the capabilities this agent can invoke, sorted by name.
+func (a *Agent) Tools() []tool.Tool { return a.tools.All() }
+
 func (a *Agent) Reset() { a.conv.Reset() }
 
 const maxToolOutput = 20000
 
 // Ask runs one user turn: call the model, run tools it asks for, repeat until it answers in text.
+// With unlimited steps enabled, the loop is bounded only by ctx and the retained
+// conversation; the caller is responsible for making cancellation reachable.
 func (a *Agent) Ask(ctx context.Context, input string, obs Observer) (err error) {
 	defer func() { a.conv.RetainRecent(a.maxMessages) }()
 	a.conv.AddUser(input)
-	for step := 0; step < a.maxSteps; step++ {
+	for step := 0; a.unlimited || step < a.maxSteps; step++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		msg, usage, err := a.llm.Complete(ctx, a.conv.Messages(), a.tools.All())
 		if err != nil {
 			return err
 		}
 		obs.OnUsage(usage)
+		// Model adapters may not check ctx themselves; honour cancellation as
+		// soon as a call returns so an unlimited turn can always be stopped.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		a.conv.AddAssistant(msg)
 		if msg.Content != "" {
 			obs.OnAssistantText(msg.Content)
