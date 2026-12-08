@@ -2,6 +2,12 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
+## 0.8.0 (2026-12-08)
+
+- Add `/agents` to list all agents: the active agent's model, step limit, tools and approval mode, plus the agent backends available from the gateway. `/agents <id>` switches backend; `/model` remains an alias.
+- Add `/unlisteps-on` and `/unlisteps-off` to toggle the per-turn 50-step cap for the session. `/status` and `/agents` show the effective limit; with no cap, a turn ends when the context is cancelled (Esc or Ctrl-C).
+- Honour context cancellation at every agent step so unlimited turns can always be interrupted.
+
 ## 0.7.0 (2026-12-08)
 
 - Add a VS Code extension under `vscode-extension/` that drives the CLI: chat webview, editor/selection context, streaming output, cancel and timeouts, harness JSON traces, and an optional go check task. Build the VSIX with `npm run package` in that directory. The extension has its own version (`0.1.0`), independent of the CLI version.
