@@ -15,32 +15,72 @@ Create the AI key (`hel_ai_...`) in the Helipod dashboard: open a project → AI
     ./kodingin -yes ...                        # auto-approve writes/shell
     ./kodingin -harness -p "fix the failing tests" # autonomous JSON trace for CI/evaluation
 
-REPL: `/help`, `/status`, `/resume [n]`, `/compact [focus]`, `/history [n]`, `/usage`, `/usage-credit [login|logout]`, `/version`, `/agents [id]`, `/model [id]`, `/setup`, `/api-key`, `/api-key-set`, `/clear`, `/yolo`, `/unlisteps-on`, `/unlisteps-off`, `/exit`. In interactive terminals, Enter submits and Alt+Enter or Ctrl-J inserts a newline; Ctrl-C cancels a turn. `/setup` modifies the saved endpoint and model in `~/.config/kodingin/env`; restart to apply. `/clear` resets conversation and session usage.
+REPL: `/help`, `/status`, `/resume [n]`, `/compact [focus]`, `/history [n]`, `/usage`, `/usage-credit [login|logout]`, `/version`, `/agents [id]`, `/model [id]`, `/setup`, `/api-key`, `/api-key-set`, `/clear`, `/yolo`, `/unlisteps-on`, `/unlisteps-off`, `/exit`. In interactive terminals, Enter submits and Alt+Enter or Ctrl-J inserts a newline; Esc cancels a turn. `/setup` modifies the saved endpoint and model in `~/.config/kodingin/env`; restart to apply. `/clear` resets conversation and session usage.
 
-`/agents` lists the active agent (model, step limit, tools, approval mode) and the agent backends available through the gateway; `/agents <id>` switches backend. `/model` is an alias. Each turn is normally capped at 50 model/tool steps. `/unlisteps-on` removes that cap for the current session and `/unlisteps-off` restores it; `/status` and `/agents` show the effective limit. With no cap a turn is bounded only by its context — press Esc (or Ctrl-C) to cancel a runaway turn. The setting is session-only and does not persist; `-harness` runs are unaffected unless the same agent is toggled.
+`/agents` lists the active agent (model, step limit, tools, approval mode) and the agent backends available through the gateway; `/agents <id>` switches backend. `/model` is an alias. Each turn is normally capped at 50 model/tool steps. `/unlisteps-on` removes that cap for the current session and `/unlisteps-off` restores it; `/status` and `/agents` show the effective limit. With no cap a turn is bounded only by its context — press Esc to cancel a runaway turn. The setting is session-only and does not persist; `-harness` runs are unaffected unless the same agent is toggled.
 
 In an interactive terminal, the REPL opens a full-screen transcript with the input pinned at the bottom. Scroll the output with the mouse wheel, Page Up/Page Down, Shift+↑/↓ (or ↑/↓ while the input is empty), and Ctrl+Home for the top; Esc or Ctrl+End jumps back to the latest output. While scrolled up, the divider shows how many lines are below. Mouse capture takes over click-and-drag selection (hold Option in iTerm2 or Fn in Terminal.app to select), and `KODINGIN_NO_MOUSE=1` turns it off. Ctrl-D on an empty prompt exits. Tool approvals and hidden API-key entry appear on the bottom row. Piped input, redirected output, and `TERM=dumb` use the line-based REPL.
 
-The welcome screen shows the version, model, workspace, and approval mode. Each turn reports elapsed time, token usage, and session totals. Assistant answers are rendered as markdown (headings, lists, quotes, tables, inline code, fenced code). Tool output uses compact previews. Approval requires `y` (once), `n` (deny, the default), or `a` (auto-approve for the session).
+The welcome screen shows the version, model, workspace, approval mode, and effective step limit. Each turn reports elapsed time, token usage, and session totals. Assistant answers are rendered as markdown (headings, lists, quotes, tables, inline code, fenced code). Tool output uses compact previews. Approval requires `y` (once), `n` (deny, the default), or `a` (auto-approve for the session).
 
-Write and edit previews show a word-level comparison: deleted words have a red background and inserted words a green one; shared words keep the default background. Fenced ```diff blocks in answers get the same treatment. When stdout is redirected or unstyled, the comparison is emitted as a fenced ```diff block for the VS Code extension to render.
+Write and edit previews show a word-level comparison: deleted words have a red background and inserted words a green one; shared words keep the default background. Fenced `` ```diff `` blocks in answers get the same treatment. When stdout is redirected or unstyled, tool previews are emitted as fenced `` ```diff `` blocks for the VS Code extension to render.
 
-Use `./kodingin --version` to check the version without an API key. Redirected output has no ANSI styling. Set `NO_COLOR=1` to disable color in a terminal.
+Use `./kodingin --version` to check the version without an API key. Redirected output has no ANSI styling. Set `NO_COLOR=1` to disable colour in a terminal; assistant answers stay the raw model text.
 
 A VS Code extension that drives the CLI lives in [vscode-extension/](vscode-extension/README.md); build the installable VSIX with `cd vscode-extension && npm install && npm run package`.
+
+## Figma MCP server
+
+`cmd/figma-mcp` is a standalone, read-only [MCP](https://modelcontextprotocol.io) server that exposes the Figma REST API to any MCP client (Claude Desktop, Claude Code, VS Code, Cursor, etc.). It uses stdio by default; `-http` serves MCP over streamable HTTP instead.
+
+    go build -o figma-mcp ./cmd/figma-mcp
+    export FIGMA_API_KEY=figd_...        # Figma Settings → Security → Personal access tokens
+    ./figma-mcp --version                # works without a key
+
+Add it to your MCP client's config (Claude Desktop: `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "figma": {
+      "command": "/path/to/figma-mcp",
+      "env": { "FIGMA_API_KEY": "figd_..." }
+    }
+  }
+}
+```
+
+For a remote client, run `./figma-mcp -http 127.0.0.1:8080` and point the client at `http://127.0.0.1:8080/mcp`. The address must be explicit (not `:8080`); bind to loopback unless you have a real reason not to. `FIGMA_API_URL` overrides the API root for proxies or a stub server. `FIGMA_ACCESS_TOKEN` is accepted as an alias for `FIGMA_API_KEY`. PATs (`figd_...`) use `X-Figma-Token`; other tokens are sent as `Authorization: Bearer`.
+
+Tools (all read-only):
+
+| Tool | Figma endpoint | Returns |
+| --- | --- | --- |
+| `figma_get_file` | `GET /files/<key>` | Full document tree as JSON |
+| `figma_get_nodes` | `GET /files/<key>/nodes` | Selected nodes as JSON |
+| `figma_get_images` | `GET /images/<key>` | Rendered PNG/JPG image content, or SVG/PDF text |
+| `figma_get_versions` | `GET /files/<key>/versions` | Version history as JSON |
+| `figma_get_comments` | `GET /files/<key>/comments` | Comments as JSON |
+| `figma_get_meta` | `GET /files/<key>/meta` | File metadata without the tree |
+
+`file` accepts a bare file key or a `figma.com/file/…`, `/design/…`, or `/proto/…` URL. `figma_get_nodes` and `figma_get_images` take `ids` like `0:1` (the `node-id` in a Figma URL, with the hyphen written as a colon). Use `depth` and specific node ids for large files: JSON results are capped at 512 KiB, and the error suggests narrowing the request. `version` pins a historical version; `format` (`png`, `jpg`, `svg`, `pdf`) and `scale` (0.01–4) control exports. Missing/rejected tokens, 404s and rate limits are reported as tool errors with the Figma message.
 
 Commit messages follow **Conventional Commits** and releases follow **Semantic Versioning**. See [CONTRIBUTING.md](CONTRIBUTING.md) for commit types and release steps, and [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Layout (the agent's own code is DDD too)
-    cmd/kodingin/                 composition root
+    cmd/kodingin/                 composition root for the coding agent
+    cmd/figma-mcp/                composition root for the Figma MCP server (stdio / streamable HTTP)
     internal/domain/conversation  Conversation aggregate, Message, ToolCall
     internal/domain/tool          Tool interface + Registry
     internal/domain/llm           llm.Client port
-    internal/application          Agent use case (model ↔ tool loop), system prompt
+    internal/domain/figma         Figma value objects, queries, domain errors, Repository port
+    internal/application          Agent use case (model ↔ tool loop), system prompt, FigmaService
     internal/infrastructure/llm   OpenAI-compatible adapter (Helipod AI Gateway)
     internal/infrastructure/helipod  Helipod Management API client for /usage-credit
+    internal/infrastructure/figma  Figma REST API adapter implementing the Repository port
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
     internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts
+    internal/interfaces/mcp       MCP tool definitions and handlers for Figma
 
 ## Usage and credit
 
