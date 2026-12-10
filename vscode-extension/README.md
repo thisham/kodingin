@@ -7,8 +7,8 @@ A thin VS Code front end for the [kodingin CLI](https://github.com/thisham/kodin
 - **Chat view** in the activity bar (`kodingin`), or `Ctrl+Alt+K` / `Cmd+Alt+K`.
 - **Editor context**: the active file, language, and selected lines are prepended to the prompt (toggle with the checkbox in the composer).
 - **Streaming output**: stdout from `kodingin -p` is shown live; cancel with the Cancel button or `kodingin: Cancel Run`.
-- **Markdown answers**: headings, lists, quotes, tables, links, inline code and fenced code blocks are rendered in the transcript (escaped, no remote scripts).
-- **Code change comparisons**: `edit_file`/`write_file` previews and fenced ```diff blocks show the old and new text side by side. Deleted lines/words get a red background, inserted ones a green background, and unchanged words stay neutral.
+- **Markdown answers**: headings, lists, quotes, tables, links, inline code and fenced code blocks are rendered in the transcript (escaped, no remote scripts). The extension host renders the HTML and sends it to the webview, including live streaming output.
+- **Code change comparisons**: `edit_file`/`write_file` previews and fenced `` ```diff `` blocks show the old and new text side by side. Deleted lines/words get a red background, inserted ones a green background, and unchanged words stay neutral.
 - **Harness mode**: set `kodingin.harness` (or use `kodingin: Run Harness`) to run `-harness` and keep the JSON trace. `kodingin: Open Last Harness Report` opens it as a JSON document. Harness mode auto-approves tools by design — use an isolated workspace.
 - **Verification**: after a successful run, a VS Code task runs `gofmt -l -w . && go vet ./... && go build ./...` (setting `kodingin.runGoCheck`).
 - **One agent per run**: the CLI owns a single `Agent` and mutable conversation. Runs are serialized in the extension; the harness itself has no concurrency knob. To run N agents, launch N processes with separate `-C` workspaces. Each run starts a fresh CLI process (stateless here); the CLI's own `/resume` sessions live in `~/.config/kodingin/sessions/`.

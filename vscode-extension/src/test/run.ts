@@ -6,7 +6,7 @@ import './vscodeShim';
 import { test } from 'node:test';
 import { testBuildArgs } from './cli.test';
 import { testWithContext } from './context.test';
-import { testHarnessSummary, testHarnessReport, testCleanOutput, testCLISucceeded, testMarkdownWebView } from './chatView.test';
+import { testHarnessSummary, testHarnessReport, testCleanOutput, testCLISucceeded, testMarkdownWebView, testAgentEntryHTML, testStreamRendersMarkdown } from './chatView.test';
 import { testRunCLI } from './runner.test';
 import {
   testDiffTokens,
@@ -24,6 +24,8 @@ test('harnessReport', testHarnessReport);
 test('cleanOutput', testCleanOutput);
 test('cliSucceeded', testCLISucceeded);
 test('markdownWebView', testMarkdownWebView);
+test('agentEntryHTML', testAgentEntryHTML);
+test('streamRendersMarkdown', async () => testStreamRendersMarkdown());
 test('runCLI (fake CLI)', async () => testRunCLI());
 test('diffTokens', testDiffTokens);
 test('compareWords', testCompareWords);

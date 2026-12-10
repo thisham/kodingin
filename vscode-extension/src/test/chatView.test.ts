@@ -1,4 +1,8 @@
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
 import { ChatViewProvider } from '../chatView';
 
 /** Pure helpers are exercised without a webview or VS Code host. */
@@ -71,7 +75,8 @@ export function testCLISucceeded(): void {
 export function testMarkdownWebView(): void {
   const html = provider().webviewHTML();
   for (const want of [
-    'renderMarkdown',
+    'entry.html',
+    'm.type === \'stream\'',
     '.diff-line.del',
     'rgba(255, 60, 60',
     '.diff-line.ins',
@@ -80,5 +85,75 @@ export function testMarkdownWebView(): void {
     'code.open',
   ]) {
     assert.ok(html.includes(want), `webview missing ${want}`);
+  }
+  // The renderer lives in the extension host, not in the nonce-protected
+  // script. A call here would be a ReferenceError in VS Code (CSP blocks eval).
+  const script = html.slice(html.indexOf('<script'), html.indexOf('</script>'));
+  assert.ok(!script.includes('renderMarkdown('), 'webview must not call renderMarkdown');
+}
+
+/** Agent entries are pre-rendered in the host so the webview needs no module. */
+export function testAgentEntryHTML(): void {
+  const providerInstance = provider();
+  const posted: unknown[] = [];
+  // A bare object is enough: add() only uses postMessage through post().
+  (providerInstance as unknown as { view?: unknown }).view = { webview: { postMessage: (m: unknown) => posted.push(m) } };
+  const add = (providerInstance as unknown as { add: (role: string, text: string) => void }).add.bind(providerInstance);
+  add('agent', '# Heading\n\nUse `go test`.');
+  const entry = posted.find((m) => (m as { type?: string }).type === 'entry') as
+    | { entry: { html?: string; text: string } }
+    | undefined;
+  assert.ok(entry, 'no entry posted');
+  assert.ok(entry!.entry.html?.includes('<h1>Heading</h1>'), `missing rendered markdown: ${entry!.entry.html}`);
+  assert.ok(entry!.entry.html?.includes('<code>go test</code>'), 'missing inline code');
+}
+
+/** An end-to-end run must post rendered stream HTML, not raw chunks. */
+export async function testStreamRendersMarkdown(): Promise<void> {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kodingin-chat-'));
+  const cli = path.join(cwd, 'fake-cli.sh');
+  fs.writeFileSync(cli, '#!/bin/sh\nprintf "# Heading\\n\\nUse `go test`.\\n"\n', { mode: 0o700 });
+  // The shim has no workspace folder and ignores config updates, so point both
+  // at the fake CLI for the duration of the test.
+  const workspace = vscode.workspace as unknown as {
+    getConfiguration: (section: string) => unknown;
+    workspaceFolders: unknown;
+  };
+  const originalGet = workspace.getConfiguration;
+  const originalFolders = workspace.workspaceFolders;
+  // The shim's token is an empty object; runCLI needs a disposable subscription.
+  // Patch the shim module itself (the namespace import is a read-only wrapper).
+  const shim = require('vscode') as { CancellationTokenSource: unknown };
+  const originalSource = shim.CancellationTokenSource;
+  shim.CancellationTokenSource = class {
+    token = { onCancellationRequested: () => ({ dispose: () => {} }) };
+    cancel(): void {}
+    dispose(): void {}
+  };
+  const posted: { type: string; html?: string }[] = [];
+  const instance = provider();
+  (instance as unknown as { view: unknown }).view = {
+    webview: { postMessage: (m: { type: string }) => void posted.push(m) },
+  };
+  try {
+    workspace.workspaceFolders = [{ uri: { fsPath: cwd } }];
+    workspace.getConfiguration = () => ({
+      get: <T>(key: string, def: T): T => {
+        if (key === 'cliPath') return cli as unknown as T;
+        if (key === 'runGoCheck') return false as unknown as T;
+        if (key === 'timeoutSeconds') return 5 as unknown as T;
+        return def;
+      },
+      update: async () => undefined,
+    });
+    await instance.ask('check this', undefined);
+    const streams = posted.filter((m) => m.type === 'stream');
+    assert.ok(streams.length > 0, 'no stream messages posted');
+    assert.ok(streams.some((m) => m.html?.includes('<h1>Heading</h1>')), `markdown not rendered: ${JSON.stringify(streams)}`);
+  } finally {
+    workspace.getConfiguration = originalGet;
+    workspace.workspaceFolders = originalFolders;
+    shim.CancellationTokenSource = originalSource;
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 }

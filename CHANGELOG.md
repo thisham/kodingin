@@ -2,10 +2,15 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
+## Unreleased
+
+- Add `cmd/figma-mcp`: a read-only MCP server exposing the Figma REST API (`figma_get_file`, `figma_get_nodes`, `figma_get_images`, `figma_get_versions`, `figma_get_comments`, `figma_get_meta`) over stdio or streamable HTTP. An optional `-http` address must be explicit. Results are capped at 512 KiB; configure with `FIGMA_API_KEY` or `FIGMA_ACCESS_TOKEN`.
+- Fix the VS Code webview's markdown rendering: agent answers and streaming output are now rendered in the extension host and delivered as HTML, since the webview script could not load the renderer module under its CSP.
+
 ## 0.9.0 (2026-12-08)
 
 - Render assistant answers as markdown in the terminal REPL (headings, lists, quotes, tables, inline code, fenced code). The VS Code chat view renders the same markdown, including streaming output and fenced code blocks.
-- Show word-level change comparisons in tool approval previews and fenced ```diff answers: red background for deleted text, green for inserted text, unchanged words neutral. Plain/redirected output emits fenced diff blocks so the VS Code extension can render the same comparison.
+- Show word-level change comparisons in tool approval previews and fenced `` ```diff `` answers: red background for deleted text, green for inserted text, unchanged words neutral. Plain/redirected output emits fenced diff blocks so the VS Code extension can render the same comparison.
 
 ## 0.8.0 (2026-12-08)
 

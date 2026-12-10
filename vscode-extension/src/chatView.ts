@@ -4,6 +4,8 @@ import { editorContext, withContext, type PromptContext } from './context';
 import { renderMarkdown } from './markdown';
 
 type Role = 'user' | 'agent' | 'status' | 'error' | 'report';
+/** An entry carries pre-rendered HTML for agent answers; other roles stay verbatim. */
+type Entry = { role: Role; text: string; html?: string };
 type WebviewMessage =
   | { type: 'ask'; prompt: string; includeContext: boolean }
   | { type: 'cancel' }
@@ -17,7 +19,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   private view?: vscode.WebviewView;
   private source?: vscode.CancellationTokenSource;
-  private transcript: { role: Role; text: string }[] = [];
+  private transcript: Entry[] = [];
   private lastReport?: string;
   private readonly disposables: vscode.Disposable[] = [];
   private viewDisposables: vscode.Disposable[] = [];
@@ -133,10 +135,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const result = await runCLI(
       { prompt: withContext(text, context), cwd, settings },
       (stream, chunk) => {
-        if (stream === 'stdout') {
-          streamed += chunk;
+        if (stream !== 'stdout') {
+          return;
         }
-        this.post({ type: 'chunk', stream, text: chunk });
+        streamed += chunk;
+        // Keep an unterminated fence as plain code until its closing fence
+        // arrives. Rendering here keeps the webview script self-contained.
+        this.post({ type: 'stream', html: renderMarkdown(streamed, true) });
       },
       source.token,
     );
@@ -285,7 +290,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private add(role: Role, text: string, label?: string): void {
-    const entry = { role, text: label ? `${label}\n${text}` : text };
+    const body = label ? `${label}\n${text}` : text;
+    const entry: Entry = { role, text: body };
+    if (role === 'agent') {
+      entry.html = renderMarkdown(body);
+    }
     this.transcript.push(entry);
     this.post({ type: 'entry', entry });
   }
@@ -386,7 +395,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   const contextBox = document.getElementById('context');
   const hint = document.getElementById('hint');
   let streamEl = null;
-  let streamed = '';
 
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -395,16 +403,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const div = document.createElement('div');
     div.className = 'entry ' + entry.role;
     const names = { user: 'You', agent: 'kodingin', status: 'Note', error: 'Error', report: 'Harness' };
-    // Agent answers are markdown; prompts, errors and notes stay verbatim.
-    const body = entry.role === 'agent' ? renderMarkdown(String(entry.text)) : escapeHtml(String(entry.text));
+    // Agent answers carry safe HTML from the extension host; other roles stay verbatim.
+    const body = entry.html !== undefined ? entry.html : escapeHtml(String(entry.text));
     div.innerHTML = '<span class="who">' + (names[entry.role] || entry.role) + '</span><span class="body">' + body + '</span>';
     log.appendChild(div);
-    log.scrollTop = log.scrollHeight;
-  }
-  function renderStream() {
-    // Complete markdown blocks are rendered; an open fence is shown as plain
-    // code until its closing fence arrives.
-    streamEl.innerHTML = renderMarkdown(streamed, true);
     log.scrollTop = log.scrollHeight;
   }
   function setBusy(busy) {
@@ -425,28 +427,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     } else if (m.type === 'reset') {
       log.replaceChildren();
       streamEl = null;
-      streamed = '';
     } else if (m.type === 'start') {
       harness = m.harness;
-      streamed = '';
       streamEl = document.createElement('div');
       streamEl.className = 'entry agent stream';
       log.appendChild(streamEl);
       setBusy(true);
-    } else if (m.type === 'chunk') {
-      if (streamEl && m.stream === 'stdout') {
-        streamed += m.text;
-        renderStream();
+    } else if (m.type === 'stream') {
+      if (streamEl) {
+        streamEl.innerHTML = m.html;
+        log.scrollTop = log.scrollHeight;
       }
     } else if (m.type === 'taskStarted') {
       hint.textContent = 'working… · go check running';
     } else if (m.type === 'cancelling') {
       hint.textContent = 'cancelling…';
     } else if (m.type === 'entry') {
-      if (streamEl) { streamEl.remove(); streamEl = null; streamed = ''; }
+      if (streamEl) { streamEl.remove(); streamEl = null; }
       append(m.entry);
     } else if (m.type === 'done') {
-      if (streamEl) { streamEl.remove(); streamEl = null; streamed = ''; }
+      if (streamEl) { streamEl.remove(); streamEl = null; }
       append({ role: m.ok ? 'status' : 'error', text: m.ok ? 'Done.' : 'Stopped.' });
       setBusy(false);
       prompt.focus();
