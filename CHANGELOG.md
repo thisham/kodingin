@@ -2,7 +2,7 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
-## Unreleased
+## 0.10.0 (2026-12-10)
 
 - Add `cmd/figma-mcp`: a read-only MCP server exposing the Figma REST API (`figma_get_file`, `figma_get_nodes`, `figma_get_images`, `figma_get_versions`, `figma_get_comments`, `figma_get_meta`) over stdio or streamable HTTP. An optional `-http` address must be explicit. Results are capped at 512 KiB; configure with `FIGMA_API_KEY` or `FIGMA_ACCESS_TOKEN`.
 - Fix the VS Code webview's markdown rendering: agent answers and streaming output are now rendered in the extension host and delivered as HTML, since the webview script could not load the renderer module under its CSP.

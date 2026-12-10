@@ -2,7 +2,7 @@
   "name": "kodingin",
   "displayName": "kodingin",
   "description": "Go/DDD coding agent powered by the kodingin CLI (Helipod AI Gateway).",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "thisham",
   "license": "MIT",
   "engines": {

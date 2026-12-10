@@ -2,7 +2,7 @@
 
 Versions follow Semantic Versioning. This version is independent of the kodingin CLI version.
 
-## Unreleased
+## 0.2.1 (2026-12-10)
 
 - Fix: markdown answers and streaming output are now rendered in the extension host and sent to the webview as HTML. The previous webview script called `renderMarkdown` without loading the module, so agent answers failed with a `ReferenceError`.
 
