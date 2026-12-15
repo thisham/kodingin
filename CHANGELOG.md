@@ -2,6 +2,11 @@
 
 Versions follow Semantic Versioning. Commit messages follow Conventional Commits.
 
+## Unreleased
+
+- Add `cmd/kodingin-serve`: an opt-in HTTP + SSE endpoint to drive the agent from another device. Requires an explicit bind address (loopback by default) and a bearer token; `POST /v1/runs` starts a turn, `GET /v1/runs/{id}/events` replays and streams observer events, `GET /v1/runs/{id}` reports status/usage, `POST /v1/runs/{id}/approvals/{callID}` answers approval prompts (default deny on timeout or disconnect), and `POST /v1/runs/{id}/cancel` stops one run. Bounded to 4 concurrent runs with per-run conversations, capped event payloads and no per-request workdir; saves to the local session store. See `docs/remote-sessions.md`. Known limitation: two runs reusing one `session_id` still race on the session file.
+- Add `delegate_task`: the parent agent can fan out up to four self-contained investigations to parallel read-only child agents (bounded steps, no writes, shell or recursion, cancellable via Esc) and receives one report per task.
+
 ## 0.10.0 (2026-12-10)
 
 - Add `cmd/figma-mcp`: a read-only MCP server exposing the Figma REST API (`figma_get_file`, `figma_get_nodes`, `figma_get_images`, `figma_get_versions`, `figma_get_comments`, `figma_get_meta`) over stdio or streamable HTTP. An optional `-http` address must be explicit. Results are capped at 512 KiB; configure with `FIGMA_API_KEY` or `FIGMA_ACCESS_TOKEN`.

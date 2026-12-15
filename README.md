@@ -25,9 +25,20 @@ The welcome screen shows the version, model, workspace, approval mode, and effec
 
 Write and edit previews show a word-level comparison: deleted words have a red background and inserted words a green one; shared words keep the default background. Fenced `` ```diff `` blocks in answers get the same treatment. When stdout is redirected or unstyled, tool previews are emitted as fenced `` ```diff `` blocks for the VS Code extension to render.
 
+`delegate_task` runs up to four independent investigations in parallel child agents. Each task needs a complete, self-contained `prompt` (children get a fresh conversation) and an optional `label`; results come back as one report with an answer and step count per task. Children are read-only (`read_file`, `list_dir`, `grep`), cannot write, run shell commands or delegate again, are capped at 10 model/tool steps each, and share the parent's context so Esc cancels the whole fan-out. A child's failure is reported in its own section without discarding the others. Use it for exploration; the parent agent does the edits.
+
 Use `./kodingin --version` to check the version without an API key. Redirected output has no ANSI styling. Set `NO_COLOR=1` to disable colour in a terminal; assistant answers stay the raw model text.
 
 A VS Code extension that drives the CLI lives in [vscode-extension/](vscode-extension/README.md); build the installable VSIX with `cd vscode-extension && npm install && npm run package`.
+
+`cmd/kodingin-serve` is an opt-in remote endpoint that drives the agent over HTTP + SSE. It requires an explicit bind address (loopback by default) and a bearer token; terminate TLS with an SSH tunnel or reverse proxy:
+
+```sh
+go build -o kodingin-serve ./cmd/kodingin-serve
+KODINGIN_SERVE_TOKEN=$(openssl rand -hex 24) ./kodingin-serve -addr 127.0.0.1:8080 -C /path/to/project
+```
+
+`POST /v1/runs` with `{"prompt":"...","session_id":"..."}` starts a turn and returns a run id; `GET /v1/runs/{id}/events` streams progress as SSE (replaying past events), `GET /v1/runs/{id}` reports status; `POST /v1/runs/{id}/approvals/{callID}` answers approval prompts and `POST /v1/runs/{id}/cancel` stops one run. Every request needs `Authorization: Bearer <token>`. Approvals are required unless `-yes` is set; a timeout or disconnect denies. Runs share the server's `-C` sandbox, are capped at 4 concurrent, and save to the same `~/.config/kodingin/sessions/` store so `/resume` works locally afterwards. See [docs/remote-sessions.md](docs/remote-sessions.md) for the design, bounds and known limitation (no session-file locking).
 
 ## Figma MCP server
 
@@ -69,17 +80,21 @@ Commit messages follow **Conventional Commits** and releases follow **Semantic V
 
 ## Layout (the agent's own code is DDD too)
     cmd/kodingin/                 composition root for the coding agent
+    cmd/kodingin-serve/           composition root for the HTTP + SSE remote run server
     cmd/figma-mcp/                composition root for the Figma MCP server (stdio / streamable HTTP)
     internal/domain/conversation  Conversation aggregate, Message, ToolCall
     internal/domain/tool          Tool interface + Registry
     internal/domain/llm           llm.Client port
     internal/domain/figma         Figma value objects, queries, domain errors, Repository port
-    internal/application          Agent use case (model ↔ tool loop), system prompt, FigmaService
+    internal/domain/agent         Delegation Request/Report value objects and Delegator port
+    internal/domain/remote        Remote Run, Status, Event, Approval + domain errors
+    internal/application          Agent use case (model ↔ tool loop), system prompt, FigmaService, DelegationService, SessionRunner
     internal/infrastructure/llm   OpenAI-compatible adapter (Helipod AI Gateway)
     internal/infrastructure/helipod  Helipod Management API client for /usage-credit
     internal/infrastructure/figma  Figma REST API adapter implementing the Repository port
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
-    internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts
+    internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts, delegate_task tool
+    internal/interfaces/remote    HTTP handler + SSE event stream for remote runs
     internal/interfaces/mcp       MCP tool definitions and handlers for Figma
 
 ## Usage and credit

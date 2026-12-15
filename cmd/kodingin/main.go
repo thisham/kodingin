@@ -50,12 +50,18 @@ func main() {
 	}
 
 	sb := tools.Sandbox{Root: root}
-	registry := tool.NewRegistry(
-		tools.ReadFile{Sandbox: sb}, tools.WriteFile{Sandbox: sb}, tools.EditFile{Sandbox: sb},
-		tools.ListDir{Sandbox: sb}, tools.Grep{Sandbox: sb}, tools.Shell{Sandbox: sb},
-		tools.GoCheck{Sandbox: sb}, tools.GoTest{Sandbox: sb},
+	readOnly := tool.NewRegistry(
+		tools.ReadFile{Sandbox: sb}, tools.ListDir{Sandbox: sb}, tools.Grep{Sandbox: sb},
 	)
 	client := llmadapter.New(cfg.BaseURL, cfg.APIKey, *model)
+	delegation := application.NewDelegationService(client, readOnly, root, application.ChildSystemPrompt)
+	registry := tool.NewRegistry(
+		append(readOnly.All(),
+			tools.WriteFile{Sandbox: sb}, tools.EditFile{Sandbox: sb}, tools.Shell{Sandbox: sb},
+			tools.GoCheck{Sandbox: sb}, tools.GoTest{Sandbox: sb},
+			cli.DelegateTask{Delegator: delegation},
+		)...,
+	)
 	agent := application.NewAgent(client, registry, conversation.New(application.SystemPrompt(root)), cfg.MaxSteps)
 	ui := cli.New(agent, *model, root, *yolo)
 	ui.SetKeyInfo(cfg.MaskedKey(), cfg.APIKeySource, cfg.BaseURL)

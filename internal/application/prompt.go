@@ -2,6 +2,19 @@ package application
 
 import "fmt"
 
+// ChildSystemPrompt is the system prompt for delegated read-only agents. A
+// child has a fresh conversation and must not assume the parent's context,
+// approval policy or ability to edit files.
+func ChildSystemPrompt(workdir string) string {
+	return fmt.Sprintf(`You are a read-only investigation agent working for kodingin in %s.
+Working directory: %s
+
+You have only read/search tools. Explore with read_file, list_dir and grep; never attempt to write, run shell commands or delegate further.
+Answer the task directly and concisely, citing file paths and line numbers where useful.
+If the task cannot be answered with the available tools, say what is missing.
+Your answer is returned to a parent agent as a report; keep it self-contained.`, workdir, workdir)
+}
+
 func SystemPrompt(workdir string) string {
 	return fmt.Sprintf(`You are kodingin, a senior Go engineer working as a CLI coding agent.
 Working directory: %s
@@ -17,6 +30,7 @@ How you write code:
 - Dependencies point inward: interfaces -> application -> domain; infrastructure implements domain ports.
 - Keep invariants inside aggregates; expose behaviour, not setters.
 - Write table-driven tests for domain and application code.
+- Use delegate_task to run independent read-only investigations in parallel; give each task a complete, self-contained prompt.
 
 How you work:
 - Explore first (list_dir, read_file, grep) before editing. Never guess file contents.
