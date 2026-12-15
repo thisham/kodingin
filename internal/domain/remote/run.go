@@ -50,7 +50,9 @@ type Run struct {
 	ID      string
 	Status  Status
 	Started time.Time
-	Error   string
+	// Finished is zero while the run is running.
+	Finished time.Time
+	Error    string
 	// PromptIn/CompletionOut are session token totals for this run.
 	PromptIn, CompletionOut int
 }

@@ -5,6 +5,7 @@ Versions follow Semantic Versioning. Commit messages follow Conventional Commits
 ## Unreleased
 
 - Add `cmd/kodingin-serve`: an opt-in HTTP + SSE endpoint to drive the agent from another device. Requires an explicit bind address (loopback by default) and a bearer token; `POST /v1/runs` starts a turn, `GET /v1/runs/{id}/events` replays and streams observer events, `GET /v1/runs/{id}` reports status/usage, `POST /v1/runs/{id}/approvals/{callID}` answers approval prompts (default deny on timeout or disconnect), and `POST /v1/runs/{id}/cancel` stops one run. Bounded to 4 concurrent runs with per-run conversations, capped event payloads and no per-request workdir; saves to the local session store. See `docs/remote-sessions.md`. Known limitation: two runs reusing one `session_id` still race on the session file.
+- Fix remote event streams: a client subscribing to a run with more than 64 events was dropped part-way through the replay and never closed, live events could overtake replayed ones, and live subscribers missed the final `session_saved` and `status` events. Finished runs are now kept for at most an hour (32 at most) instead of for the server's lifetime.
 - Add `delegate_task`: the parent agent can fan out up to four self-contained investigations to parallel read-only child agents (bounded steps, no writes, shell or recursion, cancellable via Esc) and receives one report per task.
 
 ## 0.10.0 (2026-12-10)

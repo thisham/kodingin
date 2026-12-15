@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,9 @@ const (
 	remoteEventBuffer    = 64
 	remoteEventChars     = 20_000
 	remoteApprovalWait   = 2 * time.Minute
+	// Finished runs are kept for status and replay, bounded in count and age.
+	remoteMaxFinished = 32
+	remoteFinishedTTL = time.Hour
 )
 
 // AgentFactory builds the isolated agent for one run. The composition root
@@ -98,6 +102,7 @@ func (r *SessionRunner) Start(parent context.Context, req remote.StartRequest) (
 	}
 
 	r.mu.Lock()
+	r.pruneLocked()
 	active := 0
 	for _, lr := range r.runs {
 		if lr.run.Status == remote.StatusRunning {
@@ -139,14 +144,15 @@ func (r *SessionRunner) execute(ctx context.Context, cancel context.CancelFunc, 
 			status = remote.StatusFailed
 		}
 	}
-	// Mark the run done before reporting the final status: wake any pending
-	// approval, close subscriber channels, then publish the terminal event.
-	r.finish(lr)
+	// Leaving StatusRunning refuses new approvals. Publish the save and the
+	// terminal status while subscribers are still attached, then close them,
+	// so a live client sees the session id and the outcome.
 	lr.mu.Lock()
-	lr.run.Status, lr.run.Error = status, errText
+	lr.run.Status, lr.run.Error, lr.run.Finished = status, errText, r.now()
 	lr.mu.Unlock()
 	r.saveSession(lr, agent, req)
 	r.publish(lr, remote.Event{Kind: remote.EventStatus, Status: status, Err: errText, RunID: lr.run.ID})
+	r.finish(lr)
 }
 
 func (r *SessionRunner) saveSession(lr *liveRun, agent *Agent, req remote.StartRequest) {
@@ -237,7 +243,6 @@ func (r *SessionRunner) Subscribe(ctx context.Context, id string) (<-chan remote
 	if lr == nil {
 		return nil, nil, remote.ErrRunNotFound
 	}
-	ch := make(chan remote.Event, remoteEventBuffer)
 	lr.mu.Lock()
 	if len(lr.subs) >= MaxRemoteSubscribers {
 		lr.mu.Unlock()
@@ -248,10 +253,21 @@ func (r *SessionRunner) Subscribe(ctx context.Context, id string) (<-chan remote
 	if !lr.done {
 		key = lr.nextSub
 		lr.nextSub++
-		lr.subs[key] = ch
 	}
 	history := append([]remote.Event(nil), lr.events...)
-	finished := lr.done
+	// The replay must fit: a journal longer than the live buffer would
+	// otherwise drop this subscriber before it reaches the live events.
+	ch := make(chan remote.Event, len(history)+remoteEventBuffer)
+	// Fill the replay under the lock, before registering, so a live event can
+	// never overtake a replayed one. The buffer is sized to never block here.
+	for _, e := range history {
+		ch <- e
+	}
+	if key >= 0 {
+		lr.subs[key] = ch
+	} else {
+		close(ch)
+	}
 	lr.mu.Unlock()
 
 	var once sync.Once
@@ -269,20 +285,6 @@ func (r *SessionRunner) Subscribe(ctx context.Context, id string) (<-chan remote
 			<-done
 			cleanup()
 		}()
-	}
-	// Replay history first; dropping the subscriber on a slow consumer is
-	// preferable to unbounded memory growth in the runner.
-	for _, e := range history {
-		select {
-		case ch <- e:
-		default:
-			cleanup()
-			return ch, cleanup, nil
-		}
-	}
-	if finished {
-		cleanup()
-		close(ch)
 	}
 	return ch, cleanup, nil
 }
@@ -418,4 +420,35 @@ func validSessionID(id string) bool {
 		return false
 	}
 	return true
+}
+
+// pruneLocked drops finished runs past their age or beyond the retention
+// count, oldest first. Running runs are never dropped. Caller holds r.mu.
+func (r *SessionRunner) pruneLocked() {
+	type fin struct {
+		id string
+		at time.Time
+	}
+	var done []fin
+	cutoff := r.now().Add(-remoteFinishedTTL)
+	for id, lr := range r.runs {
+		lr.mu.Lock()
+		finished, at := lr.run.Status != remote.StatusRunning, lr.run.Finished
+		lr.mu.Unlock()
+		if !finished {
+			continue
+		}
+		if !at.IsZero() && at.Before(cutoff) {
+			delete(r.runs, id)
+			continue
+		}
+		done = append(done, fin{id, at})
+	}
+	if len(done) <= remoteMaxFinished {
+		return
+	}
+	sort.Slice(done, func(i, j int) bool { return done[i].at.Before(done[j].at) })
+	for _, f := range done[:len(done)-remoteMaxFinished] {
+		delete(r.runs, f.id)
+	}
 }
