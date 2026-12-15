@@ -185,10 +185,277 @@ scripts.
 
 ### Observability and accounting
 
-`Observer.OnUsage` feeds the run's token totals and a `usage` event. The
-server does not append to `usage.jsonl`/`history.jsonl`: a remote run is the
-same user's machine and should not silently double-count with a local REPL
-(the `delegationObserver` deliberately drops usage for the same reason).
+`Observer.OnUsage` feeds the run's token totals and a `usage` event, and,
+when the composition root sets a `UsageRecorder`, appends the call to
+`usage.jsonl`. No other process records a remote run's calls, so this counts
+each call once. (`delegate_task` children still drop their usage, as in the
+CLI.) Started prompts are appended to `history.jsonl` the same way
+(`SetHistoryRecorder`), so `/history` and the web client show the same list.
+
+## Web client API
+
+Status: implemented. The web client lives in `internal/interfaces/remote/web/`
+(static files embedded with `embed.FS`, served at `/`). This section is its
+contract with the server. Everything stays inside the existing rules: one `-C`
+sandbox, one bearer token, loopback bind, bounded payloads, and
+`interfaces/remote -> application -> domain` dependencies. *Changed* means an
+additive field on an existing response, so earlier clients keep working.
+Running it on the internet: see [deploy.md](deploy.md).
+
+### Changes to existing runs
+
+**`domain/remote.Run` gains** `Prompt` (first 200 runes, whitespace
+collapsed, used as the list title), `SessionID` (the id given at start, else
+the one assigned at save), `Finished time.Time`, `PendingApprovals int` and
+`FilesChanged int`.
+The UI needs these to show a run list and an "awaiting approval" badge.
+`Status` stays `running | completed | failed | cancelled`; waiting for
+approval is `running` with `pending_approvals > 0`, not a new status, so the
+concurrency count in `Start` is unchanged.
+
+**`GET /v1/runs/{id}`** *(changed)*: `runView` adds the fields above:
+
+```json
+{
+  "id": "9c1f2a7be0d34411",
+  "status": "running",
+  "started": "2026-12-15T14:02:11Z",
+  "finished": null,
+  "prompt": "Add a User aggregate with email validation",
+  "session_id": "",
+  "pending_approvals": 1,
+  "files_changed": 2,
+  "prompt_tokens": 18210,
+  "completion_tokens": 2104
+}
+```
+
+**`approval_request` event** *(changed)*: add `deadline` (RFC 3339), the
+moment `requestApproval`'s timer denies. Clients count down from it instead of
+assuming 2 minutes from whenever they connected (a replayed request may be
+almost expired). Add a matching `approval_closed` event with
+`call.id` and `allow` when it is answered, times out or the run ends, so every
+subscriber (phone and laptop) clears the prompt.
+
+**SSE ids** *(changed)*: each event is written as `id: <seq>` then `data:`,
+where `seq` is its index in the journal (also in the JSON as `seq`). A client
+reconnecting with `Last-Event-ID` gets only later events. An idle stream sends
+`: ping` every 20 seconds so proxies and mobile networks keep it open.
+
+**Replay and end of run** *(fixed)*: the replay is written into the
+subscriber's channel under the run lock, with the buffer sized to the journal.
+Before, a run with more than 64 events dropped the subscriber part-way through
+the replay without closing its channel (the stream hung), and live events
+could overtake replayed ones. The final `session_saved`, `transcript` and
+`status` events are now published before subscribers are closed, so a live
+client sees the session id it needs for a follow-up.
+
+**`file_changed` event** *(new)*: `{"file": {"path", "created", "kind"}}`,
+once per path the first time a run writes it with `write_file` or `edit_file`.
+`kind` is `html | markdown | svg | image | text`.
+
+**Retention** *(fixed)*: finished runs used to stay in memory for the
+server's lifetime. Now a finished run is dropped after 1 hour, and at most 32
+are kept (oldest `Finished` first). Running runs are never dropped.
+
+### New endpoints
+
+All require `Authorization: Bearer <token>` and return `{"error": "..."}` with
+the existing status mapping on failure. List endpoints take `limit` (default
+20, max 100) and return newest first.
+
+| Method | Path | Backed by | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/v1/runs` | `SessionRunner.List` (new) | Active and retained runs for the Runs screen |
+| `GET` | `/v1/sessions` | `session.Repository.List` | Saved sessions to resume |
+| `GET` | `/v1/sessions/{id}` | `session.Repository.Load` | One transcript, read-only |
+| `GET` | `/v1/history` | `history.Repository.Recent` | Prompt history |
+| `GET` | `/v1/usage` | `usage.Repository` + `usage.Summarize` | Token totals |
+| `GET` | `/v1/credit` | `credit.Reader` (Helipod) | Balance and spend |
+| `GET` | `/v1/info` | composition root | Version, workspace, model, run cap |
+| `GET` | `/v1/runs/{id}/files` | `SessionRunner.Changes` | Files the run wrote (artifacts) |
+| `GET` | `/v1/runs/{id}/diff?path=` | `SessionRunner.Diff` | One file before the run and now |
+| `GET` | `/v1/files?path=` | `tools.Workspace` | Raw file, as a download |
+| `POST` | `/v1/previews` | ticket signer | Short-lived URL for a live HTML preview |
+| `GET` | `/preview/{ticket}/{path}` | `tools.Workspace` | Sandboxed preview content (ticket, not token) |
+| `GET` | `/` and its files | embedded files | The web client itself |
+
+**`GET /v1/runs?limit=20`**
+
+```json
+{
+  "max_active": 4,
+  "active": 2,
+  "runs": [ { "...": "same shape as GET /v1/runs/{id}" } ]
+}
+```
+
+**`GET /v1/sessions?limit=20`**: every session in the store, not only ones
+started remotely, so `/resume` and the phone see the same list. `workdir` lets
+the client warn when a session was saved in another workspace (the run would
+still execute in this server's `-C`, as `/resume` does locally).
+
+```json
+{
+  "sessions": [
+    {
+      "id": "20261215-140211-a3f09c",
+      "title": "Add a User aggregate with email validation",
+      "workdir": "/home/dev/code/billing-svc",
+      "model": "hy4",
+      "created": "2026-12-15T14:02:11Z",
+      "updated": "2026-12-15T14:05:40Z",
+      "turns": 3,
+      "same_workdir": true
+    }
+  ]
+}
+```
+
+**`GET /v1/sessions/{id}`**: `id` validated with `validSessionID` before any
+IO. Returns the fields above plus `messages` (role, content, tool calls),
+with each message's content capped at `remoteEventChars` and the whole body
+capped at 1 MiB (oldest messages dropped first, `truncated: true` set).
+Clients render content as text, never HTML.
+
+**`GET /v1/history?limit=20`**: `history.Repository.Recent` returns oldest
+first, so the handler reverses it. Slash commands are already never recorded.
+
+```json
+{ "entries": [ { "time": "2026-12-15T14:02:11Z", "workdir": "/home/dev/code/billing-svc", "prompt": "Add a User aggregate…" } ] }
+```
+
+**`GET /v1/usage`**: the same windows as `/usage`. `period` is
+`today | 7d | 30d`; `daily` feeds the 7-day bar chart.
+
+```json
+{
+  "periods": [
+    { "period": "today", "calls": 41, "prompt_tokens": 380112, "cached_tokens": 240009, "completion_tokens": 31877 }
+  ],
+  "daily": [ { "date": "2026-12-15", "tokens": 411989 } ],
+  "by_model_30d": [
+    { "model": "hy4", "calls": 1284, "prompt_tokens": 7900000, "cached_tokens": 5100000, "completion_tokens": 612000 }
+  ]
+}
+```
+
+Remote runs now append their model calls to `usage.jsonl`
+(`SessionRunner.SetUsageRecorder`). The earlier rule (see "Observability and
+accounting") avoided nothing: no other process records those calls, so the
+Usage screen would have left out every run started remotely. Each call is
+recorded once, by the process that made it.
+
+**`GET /v1/credit`**: `credit.Reader.Credit`, mapped field for field from
+`credit.Report`. Returns `404 {"error":"credit unavailable"}` when
+`KODINGIN_HELIPOD_API_KEY` is not configured on the server, so the client can
+show "run `/usage-credit login` on the server". The Helipod key is never sent
+to, or accepted from, the browser. Cache the result for 60 seconds: it is a
+remote call per request otherwise.
+
+### Artifacts
+
+When a run's `write_file` or `edit_file` call starts, the runner snapshots the
+target file (up to 1 MiB) through the `WorkspaceFiles` port, once per path. A
+successful call records the change and publishes `file_changed`. `Diff`
+returns that snapshot and the file as it is now. Content that is not UTF-8, or
+that has a NUL byte, is flagged `binary` and left out. At most 500 paths are
+tracked per run.
+
+`GET /v1/runs/{id}/diff?path=` returns
+`{path, before, after, existed_before, exists, truncated, binary, kind}`;
+`404` means the run did not write that path. The client draws a line diff with
+word-level highlights, in the same colours as the CLI.
+
+`GET /v1/files?path=` returns any regular file under `-C` (up to 10 MiB) as
+`application/octet-stream` with `Content-Disposition: attachment` and
+`Content-Security-Policy: sandbox`. The client fetches it with the token and
+renders Markdown (its own DOM-building renderer, no HTML parsing), SVG and
+images (as `blob:` URLs in `<img>`, where SVG scripts cannot run) or text.
+
+Live HTML previews can't send the token from an iframe, so they use a ticket.
+`POST /v1/previews {"path": "site/index.html"}` returns
+`{"url": "/preview/<ticket>/site/index.html", "expires": ...}`. The ticket is
+an HMAC-SHA256, under a random key held only in this process, over the file's
+directory and a 10-minute expiry. It grants reads under that directory and
+nothing else, so the page's own CSS, JS and images load. Every
+`/preview/` response carries:
+
+```
+Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups;
+  default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval';
+  style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;
+  media-src 'self' data: blob:; connect-src 'none'; form-action 'none';
+  base-uri 'none'; frame-ancestors 'self'
+```
+
+The client embeds it in `<iframe sandbox="allow-scripts allow-forms
+allow-modals allow-popups">`, without `allow-same-origin`. The page therefore
+runs in an opaque origin. It can't read the client's storage (where the token
+is), can't `fetch` anything, and stays sandboxed if opened in its own tab.
+This was checked in Chrome: inline scripts and the sibling stylesheet loaded,
+and a `fetch('/v1/info')` from the page was refused.
+
+### Serving the UI
+
+The client (`index.html`, `app.js`, `app.css`, `lib/*.js`, icon, manifest) is
+served at `/` *without* the bearer token, because it holds no data. Every
+`/v1/*` call still needs the token. `-no-ui` turns the client off, and every
+non-`/v1` path then needs the token, as before. Headers on these files:
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
+  img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self';
+  manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+Cache-Control: no-cache
+```
+
+No inline scripts or styles are allowed. The client builds all its UI with DOM
+calls, sets dynamic sizes through the CSSOM and uses system fonts. Same origin
+means no CORS headers are added to `/v1/*`. That is also why sending
+same-origin cookies is safe: a cross-site page cannot attach the
+`Authorization` header without a CORS preflight, which the server never
+grants.
+
+### Authenticating the event stream
+
+The browser's `EventSource` cannot set an `Authorization` header. The client
+should read `GET /v1/runs/{id}/events` with `fetch()` and a `ReadableStream`,
+which sends the header and works in every current mobile browser, and parse
+`id:`/`data:` lines itself. No server change is needed for this. A token in
+the query string (`?token=` or a ticket) is rejected because reverse proxies
+and browser history log URLs.
+
+### Token storage in the browser
+
+The token is kept in `sessionStorage` by default and in `localStorage` only
+when "Remember on this device" is ticked. It is never put in a URL or a
+cookie (no cookie means no CSRF surface). The strict CSP above is what keeps
+an injected script from reading it, so event and transcript text must only
+ever be inserted as text nodes.
+
+### Guard
+
+`Guard` (in `interfaces/remote`) runs before routing, so it covers the UI, the
+API and previews:
+
+- **Allowlist:** `-allow-ip` takes CIDRs or single addresses. Anyone else
+  gets `403`.
+- **Lockout:** 10 failed authentications (a bad token or a bad preview
+  ticket) within 10 minutes lock that address out for 15 minutes with `429`
+  and `Retry-After`. A success clears the count. The table holds at most
+  10,000 addresses.
+- **Client address:** `-trust-proxy` takes it from the right-most
+  `X-Forwarded-For` entry, and only when the direct peer is loopback.
+
+The composition root refuses tokens shorter than 32 characters.
+
+Tests: `internal/application/session_runner_web_test.go`,
+`internal/infrastructure/tools/workspace_test.go`,
+`internal/interfaces/remote/web_test.go`.
 
 ## Implementation order
 
@@ -197,7 +464,8 @@ same user's machine and should not silently double-count with a local REPL
 `-model`, `-yes`), README and CHANGELOG. Remaining optional work:
 
 6. VS Code extension/remote client that consumes SSE; MCP/gRPC adapter as an
-   alternative transport.
+   alternative transport. The mobile web client is done: see "Web client API"
+   above.
 7. Session-store locking before allowing concurrent runs on one `session_id`.
 
 ## Security checklist
@@ -209,6 +477,9 @@ same user's machine and should not silently double-count with a local REPL
 - [x] Default-deny approval; bounded wait; cancel cleans up the goroutine.
 - [x] Tool output and event payloads capped; no raw HTML into a webview.
 - [x] No API key in logs or event payloads.
+- [x] Web client: strict CSP, text-only rendering, token only in a header;
+      previews sandboxed by ticket and CSP; failed-auth lockout; optional
+      IP allowlist; 32-character minimum token.
 - [ ] No shared writable session file without locking (known limitation).
 
 ## Release impact

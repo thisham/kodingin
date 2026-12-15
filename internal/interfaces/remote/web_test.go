@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/thisham/kodingin/internal/application"
@@ -89,6 +90,7 @@ func fullServer(t *testing.T) (*httptest.Server, *Handler, string) {
 	}}}
 	h.History = fakeHistory{{Prompt: "old"}, {Prompt: "new"}}
 	h.Usage = fakeUsage{{Time: time.Now(), Model: "m", Prompt: 10, Completion: 5}}
+	h.Web = fstest.MapFS{"index.html": {Data: []byte("<!doctype html><p>ui")}, "app.js": {Data: []byte("1")}}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, h, root
@@ -103,6 +105,32 @@ func getJSON(t *testing.T, url string, out any) int {
 		}
 	}
 	return resp.StatusCode
+}
+
+func TestWebUIServedWithoutTokenAndAPINeedsIt(t *testing.T) {
+	srv, _, _ := fullServer(t)
+	resp, body := request(t, http.MethodGet, srv.URL+"/", "", false)
+	if resp.StatusCode != 200 || !strings.Contains(body, "ui") {
+		t.Fatalf("index: %d %q", resp.StatusCode, body)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("ui CSP = %q", csp)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff")
+	}
+	if resp, _ := request(t, http.MethodGet, srv.URL+"/missing.js", "", false); resp.StatusCode != 404 {
+		t.Fatalf("missing asset: %d", resp.StatusCode)
+	}
+	for _, p := range []string{"/v1/info", "/v1/runs", "/v1/sessions", "/v1/files?path=top.txt"} {
+		if resp, _ := request(t, http.MethodGet, srv.URL+p, "", false); resp.StatusCode != 401 {
+			t.Errorf("%s without token: %d", p, resp.StatusCode)
+		}
+	}
+	var info Info
+	if code := getJSON(t, srv.URL+"/v1/info", &info); code != 200 || info.Version != "9.9.9" || info.MaxRuns != application.MaxRemoteRuns {
+		t.Fatalf("info %d %+v", code, info)
+	}
 }
 
 func TestReadEndpoints(t *testing.T) {

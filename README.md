@@ -40,6 +40,18 @@ KODINGIN_SERVE_TOKEN=$(openssl rand -hex 24) ./kodingin-serve -addr 127.0.0.1:80
 
 `POST /v1/runs` with `{"prompt":"...","session_id":"..."}` starts a turn and returns a run id; `GET /v1/runs/{id}/events` streams progress as SSE (replaying past events), `GET /v1/runs/{id}` reports status; `POST /v1/runs/{id}/approvals/{callID}` answers approval prompts and `POST /v1/runs/{id}/cancel` stops one run. Every request needs `Authorization: Bearer <token>`. Approvals are required unless `-yes` is set; a timeout or disconnect denies. Runs share the server's `-C` sandbox, are capped at 4 concurrent, and save to the same `~/.config/kodingin/sessions/` store so `/resume` works locally afterwards. See [docs/remote-sessions.md](docs/remote-sessions.md) for the design, bounds and known limitation (no session-file locking).
 
+### Web client
+
+`kodingin-serve` also serves a mobile-first web client at `/` (turn it off with `-no-ui`). Open the server's address in a phone or desktop browser and paste the token. From there you can:
+
+- start runs and watch them stream
+- allow or deny tool calls from a bottom sheet with a word-level diff and the 2-minute countdown
+- cancel a run, or follow up in the same session
+- browse saved sessions, prompt history, token usage and Helipod credit
+- open a run's **artifacts**: every file it created or changed, as a before/after diff, with downloads and previews (Markdown, SVG and images rendered as text and images; HTML live in a sandboxed frame with no network access)
+
+The client is plain HTML, CSS and JavaScript embedded in the binary: no Node build step. It works the same on loopback through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) or on the internet behind a TLS reverse proxy; for the latter, follow [docs/deploy.md](docs/deploy.md). `-allow-ip` and `-trust-proxy` restrict who can connect; tokens must be at least 32 characters.
+
 ## Figma MCP server
 
 `cmd/figma-mcp` is a standalone, read-only [MCP](https://modelcontextprotocol.io) server that exposes the Figma REST API to any MCP client (Claude Desktop, Claude Code, VS Code, Cursor, etc.). It uses stdio by default; `-http` serves MCP over streamable HTTP instead.
@@ -94,7 +106,7 @@ Commit messages follow **Conventional Commits** and releases follow **Semantic V
     internal/infrastructure/figma  Figma REST API adapter implementing the Repository port
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
     internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts, delegate_task tool
-    internal/interfaces/remote    HTTP handler + SSE event stream for remote runs, guard, artifacts and previews
+    internal/interfaces/remote    HTTP handler + SSE event stream for remote runs, guard, embedded web client (web/)
     internal/interfaces/mcp       MCP tool definitions and handlers for Figma
 
 ## Usage and credit

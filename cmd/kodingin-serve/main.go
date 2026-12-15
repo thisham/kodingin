@@ -50,6 +50,7 @@ func run() error {
 	dir := flag.String("C", ".", "working directory (sandbox root for all runs)")
 	model := flag.String("model", cfg.Model, "model id")
 	yes := flag.Bool("yes", false, "auto-approve writes and shell commands (off = approval required over HTTP)")
+	noUI := flag.Bool("no-ui", false, "serve only the /v1 API, not the web client at /")
 	allowIP := flag.String("allow-ip", "", "comma-separated client IPs/CIDRs to serve (default: any); behind a proxy combine with -trust-proxy")
 	trustProxy := flag.Bool("trust-proxy", false, "take the client IP from X-Forwarded-For when the peer is a loopback reverse proxy")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -118,6 +119,9 @@ func run() error {
 	if cfg.ManagementKey != "" {
 		handler.Credit = helipod.New(cfg.ManagementURL, cfg.ManagementKey)
 	}
+	if !*noUI {
+		handler.Web = remotehttp.WebUI()
+	}
 	if *yes {
 		log.Printf("warning: -yes auto-approves every write and shell command; do not use it on a server reachable from the internet")
 	}
@@ -129,7 +133,11 @@ func run() error {
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
-	log.Printf("kodingin-serve listening on http://%s/v1/runs (workspace %s)", *addr, root)
+	if handler.Web != nil {
+		log.Printf("kodingin-serve listening on http://%s (web UI at /, API at /v1; workspace %s)", *addr, root)
+	} else {
+		log.Printf("kodingin-serve listening on http://%s/v1/runs (workspace %s)", *addr, root)
+	}
 	select {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

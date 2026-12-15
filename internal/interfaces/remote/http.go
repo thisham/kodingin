@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,7 +29,8 @@ const maxPromptChars = 100_000
 // them from internal failures without knowing their text.
 var errBadRequest = errors.New("bad request")
 
-// Handler is an http.Handler for the v1 remote-run API.
+// Handler is an http.Handler for the v1 remote-run API and, when Web is set,
+// the browser client that uses it.
 type Handler struct {
 	Runner *application.SessionRunner
 	Token  string
@@ -43,6 +45,9 @@ type Handler struct {
 	Usage    UsageStore
 	Credit   credit.Reader
 	Files    Files
+	// Web is the static client served at "/" without the token; nil serves
+	// nothing outside /v1 (every other path then needs the token, as before).
+	Web fs.FS
 	// Guard adds an IP allowlist and failed-auth lockout; nil disables both.
 	Guard *Guard
 
@@ -108,8 +113,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/preview/") {
+	isAPI := r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/preview/"):
 		h.servePreview(w, r)
+		return
+	case !isAPI && h.Web != nil:
+		h.serveWeb(w, r)
 		return
 	}
 	if !h.authorized(r) {
