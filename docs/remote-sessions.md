@@ -277,6 +277,7 @@ the existing status mapping on failure. List endpoints take `limit` (default
 | `GET` | `/v1/runs/{id}/diff?path=` | `SessionRunner.Diff` | One file before the run and now |
 | `GET` | `/v1/files?path=` | `tools.Workspace` | Raw file, as a download |
 | `POST` | `/v1/previews` | ticket signer | Short-lived URL for a live HTML preview |
+| `POST` | `/v1/runs/{id}/auto-approve` | `SessionRunner.SetAutoApprove` | Turn "always allow" on or off for a run's session |
 | `GET` | `/preview/{ticket}/{path}` | `tools.Workspace` | Sandboxed preview content (ticket, not token) |
 | `GET` | `/` and its files | embedded files | The web client itself |
 
@@ -436,6 +437,26 @@ when "Remember on this device" is ticked. It is never put in a URL or a
 cookie (no cookie means no CSRF surface). The strict CSP above is what keeps
 an injected script from reading it, so event and transcript text must only
 ever be inserted as text nodes.
+
+### Always allow
+
+The CLI's approval prompt offers `[a]lways`, which stops asking for the rest
+of the session. The web client offers the same, scoped to one saved session
+rather than the whole server:
+
+- `POST /v1/runs/{id}/approvals/{callID}` with `{"allow": true, "always": true}`
+  allows the call, allows any other approval the run is waiting on, and sets
+  `auto_approve` on the run. `always` without `allow` is a `400`.
+- Follow-up runs started with that run's `session_id` start with
+  `auto_approve` on and never send `approval_request`.
+- `POST /v1/runs/{id}/auto-approve {"enabled": false}` turns it off for the
+  run and its session; `true` turns it on (and releases waiting approvals).
+  It returns the run. With `-yes` the server approves everything and refuses
+  to turn it off.
+- Every change publishes `{"kind": "auto_approve", "allow": <state>}`.
+
+The remembered sessions live only in the server's memory (at most 256), so a
+restart asks again. Forgetting a session only ever means being asked again.
 
 ### Guard
 

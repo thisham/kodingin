@@ -63,6 +63,9 @@ type Run struct {
 	PendingApprovals int
 	// FilesChanged counts distinct workspace files written by this run.
 	FilesChanged int
+	// AutoApprove means the owner chose "always allow" for this run's
+	// session: approval requests are allowed without asking.
+	AutoApprove bool
 	// PromptIn/CompletionOut are session token totals for this run.
 	PromptIn, CompletionOut int
 }
@@ -85,6 +88,9 @@ const (
 	EventApprovalClosed EventKind = "approval_closed"
 	// EventFileChanged reports a workspace file the run created or modified.
 	EventFileChanged EventKind = "file_changed"
+	// EventAutoApprove reports auto-approve being turned on or off; Allow
+	// carries the new state.
+	EventAutoApprove EventKind = "auto_approve"
 )
 
 // Event is one bounded observation from a run, delivered in order to subscribers.
@@ -116,6 +122,9 @@ type Event struct {
 type Approval struct {
 	CallID string
 	Allow  bool
+	// Always (with Allow) also turns on auto-approve for the run's session,
+	// like the CLI's "[a]lways".
+	Always bool
 }
 
 // FileChange is a workspace file a run created or modified, by its path

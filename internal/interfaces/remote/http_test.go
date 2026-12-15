@@ -303,3 +303,67 @@ func (gateTool) Schema() json.RawMessage { return json.RawMessage(`{"type":"obje
 func (gateTool) Run(context.Context, json.RawMessage) (string, error) {
 	return "ok", nil
 }
+
+func TestAlwaysAllowEndpoints(t *testing.T) {
+	call := conversation.ToolCall{ID: "call-1", Name: "write_file", Arguments: `{}`}
+	client := &httpClient{complete: func(_ context.Context, n int) (conversation.Message, llm.Usage, error) {
+		if n == 1 {
+			return conversation.Message{Role: "assistant", ToolCalls: []conversation.ToolCall{call}}, llm.Usage{}, nil
+		}
+		return conversation.Message{Role: "assistant", Content: "done"}, llm.Usage{}, nil
+	}}
+	r := application.NewSessionRunner(&approvalFactory{client: client}, nil, "test", "/work", false)
+	srv := httptest.NewServer(NewHandler(r, testToken))
+	defer srv.Close()
+
+	if resp, _ := request(t, http.MethodPost, srv.URL+"/v1/runs/nope/auto-approve", `{"enabled":true}`, true); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown run: %d", resp.StatusCode)
+	}
+	if resp, _ := request(t, http.MethodPost, srv.URL+"/v1/runs/nope/approvals/x", `{"allow":false,"always":true}`, true); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("always without allow: %d", resp.StatusCode)
+	}
+
+	_, body := request(t, http.MethodPost, srv.URL+"/v1/runs", `{"prompt":"write"}`, true)
+	var out struct{ ID string }
+	_ = json.Unmarshal([]byte(body), &out)
+	if resp, _ := request(t, http.MethodPost, srv.URL+"/v1/runs/"+out.ID+"/auto-approve", `{}`, true); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing enabled: %d", resp.StatusCode)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/runs/"+out.ID+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		if strings.Contains(sc.Text(), `"kind":"approval_request"`) {
+			break
+		}
+	}
+	if resp, body := request(t, http.MethodPost, srv.URL+"/v1/runs/"+out.ID+"/approvals/call-1", `{"allow":true,"always":true}`, true); resp.StatusCode != http.StatusOK {
+		t.Fatalf("always: %d %s", resp.StatusCode, body)
+	}
+	sawEvent := false
+	for sc.Scan() {
+		if strings.Contains(sc.Text(), `"kind":"auto_approve"`) && strings.Contains(sc.Text(), `"allow":true`) {
+			sawEvent = true
+			break
+		}
+	}
+	if !sawEvent {
+		t.Fatal("no auto_approve event on the stream")
+	}
+	run := waitRun(t, srv.URL, out.ID, "completed")
+	if run["auto_approve"] != true {
+		t.Fatalf("run view: %v", run)
+	}
+	resp2, body := request(t, http.MethodPost, srv.URL+"/v1/runs/"+out.ID+"/auto-approve", `{"enabled":false}`, true)
+	if resp2.StatusCode != http.StatusOK || !strings.Contains(body, `"auto_approve":false`) {
+		t.Fatalf("turn off: %d %s", resp2.StatusCode, body)
+	}
+}

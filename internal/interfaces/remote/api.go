@@ -82,6 +82,7 @@ func toRunView(run domain.Run) runView {
 		Error: run.Error, PromptIn: run.PromptIn, CompletionOut: run.CompletionOut,
 		Prompt: run.Prompt, SessionID: run.SessionID,
 		PendingApprovals: run.PendingApprovals, FilesChanged: run.FilesChanged,
+		AutoApprove: run.AutoApprove,
 	}
 	if !run.Finished.IsZero() {
 		f := run.Finished

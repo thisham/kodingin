@@ -290,6 +290,18 @@ function runView(id) {
   const titleEl = h('h1', { class: 'run-h1', text: 'Loading…' });
   const metaEl = h('span', { class: 'run-sub mono' });
   const pillSlot = h('span');
+  const autoBtn = h('button', { class: 'pill auto', type: 'button', hidden: true, title: 'Ask before every action again', 'aria-label': 'Auto-approve is on. Turn it off' },
+    h('span', { text: 'Auto-approve on' }), h('span', { 'aria-hidden': 'true', text: '×' }));
+  autoBtn.addEventListener('click', async () => {
+    autoBtn.disabled = true;
+    try {
+      const r = await api.autoApprove(id, false);
+      run = { ...run, auto_approve: r.auto_approve };
+      updateHeader();
+      toast('Auto-approve off: every action asks first again.');
+    } catch (e) { toast(e.message); }
+    autoBtn.disabled = false;
+  });
   const filesBtn = h('a', { class: 'btn ghost small', href: `#/run/${encodeURIComponent(id)}/files`, 'aria-label': 'Artifacts' }, icon('file', 16), h('span', { class: 'mono', text: '0' }));
   const cancelBtn = h('button', { class: 'btn danger small', type: 'button', text: 'Cancel', onclick: async () => {
     cancelBtn.disabled = true;
@@ -305,6 +317,7 @@ function runView(id) {
     const elapsed = (run.finished ? new Date(run.finished) : Date.now()) - new Date(run.started);
     metaEl.textContent = `${duration(elapsed)} · in ${compact(Math.max(tokens.in, run.prompt_tokens))} · out ${compact(Math.max(tokens.out, run.completion_tokens))}`;
     put(clear(pillSlot), statusPill({ ...run, pending_approvals: pending.size }));
+    autoBtn.hidden = !run.auto_approve;
     filesBtn.lastChild.textContent = String(Math.max(filesCount, run.files_changed || 0));
     cancelBtn.hidden = run.status !== 'running';
     follow.setDisabled(run.status === 'running' ? 'Wait for this turn to finish…' : '');
@@ -369,6 +382,12 @@ function runView(id) {
         renderDock();
         break;
       }
+      case 'auto_approve':
+        if (run) run.auto_approve = !!ev.allow;
+        add(h('div', { class: 'msg system', text: ev.allow
+          ? 'Auto-approve on: actions in this session run without asking. Tap “Auto-approve on” to turn it off.'
+          : 'Auto-approve off: every action asks first again.' }));
+        break;
       case 'file_changed':
         filesCount++;
         add(h('a', { class: 'file-chip', href: `#/run/${encodeURIComponent(id)}/files?path=${encodeURIComponent(ev.file.path)}` },
@@ -396,7 +415,7 @@ function runView(id) {
   const main = h('div', { class: 'page run' },
     h('div', { class: 'run-head' },
       h('a', { class: 'icon-btn', href: '#/', 'aria-label': 'Back to runs' }, icon('back', 22)),
-      h('div', { class: 'run-titles' }, titleEl, h('span', { class: 'run-meta-line' }, pillSlot, metaEl)),
+      h('div', { class: 'run-titles' }, titleEl, h('span', { class: 'run-meta-line' }, pillSlot, autoBtn, metaEl)),
       filesBtn, cancelBtn),
     approvalBanner(id),
     h('div', { class: 'run-body' }, log, dock),
@@ -445,10 +464,10 @@ function approvalCard(runId, callId, p, total, done) {
   } else {
     put(body, h('pre', { class: 'code-block', text: JSON.stringify(a, null, 2) }));
   }
-  const decide = async (allow, btn) => {
+  const decide = async (allow, btn, always = false) => {
     btn.disabled = true;
     try {
-      await api.approve(runId, callId, allow);
+      await api.approve(runId, callId, allow, always);
       clearInterval(iv);
       done();
     } catch (e) {
@@ -459,8 +478,10 @@ function approvalCard(runId, callId, p, total, done) {
   };
   const deny = h('button', { class: 'btn ghost lg', type: 'button', text: 'Deny' });
   const allow = h('button', { class: 'btn primary lg', type: 'button', text: 'Allow' });
+  const always = h('button', { class: 'btn ghost block', type: 'button', text: 'Always allow in this session' });
   deny.addEventListener('click', () => decide(false, deny));
   allow.addEventListener('click', () => decide(true, allow));
+  always.addEventListener('click', () => decide(true, always, true));
   return h('section', { class: 'approval' },
     h('div', { class: 'grip', 'aria-hidden': 'true' }),
     h('div', { class: 'approval-top' }, h('span', { class: 'eyebrow warn', text: total > 1 ? `Approval needed · 1 of ${total}` : 'Approval needed' }), timer),
@@ -469,7 +490,8 @@ function approvalCard(runId, callId, p, total, done) {
     h('div', { class: 'bar' }, bar),
     body,
     h('div', { class: 'two' }, deny, allow),
-    h('p', { class: 'small muted center', text: 'Nothing runs until you allow it. Waiting out the timer denies.' }));
+    always,
+    h('p', { class: 'small muted center', text: 'Nothing runs until you allow it. Waiting out the timer denies. “Always” stops asking for the rest of this session; you can turn it off from the run header.' }));
 }
 
 // ---------- artifacts

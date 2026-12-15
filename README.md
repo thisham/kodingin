@@ -45,7 +45,7 @@ KODINGIN_SERVE_TOKEN=$(openssl rand -hex 24) ./kodingin-serve -addr 127.0.0.1:80
 `kodingin-serve` also serves a mobile-first web client at `/` (turn it off with `-no-ui`). Open the server's address in a phone or desktop browser and paste the token. From there you can:
 
 - start runs and watch them stream
-- allow or deny tool calls from a bottom sheet with a word-level diff and the 2-minute countdown
+- allow or deny tool calls from a bottom sheet with a word-level diff and the 2-minute countdown, or choose **Always allow in this session** (like the CLI's `[a]lways`); an "Auto-approve on" pill in the run header turns it off again
 - cancel a run, or follow up in the same session
 - browse saved sessions, prompt history, token usage and Helipod credit
 - open a run's **artifacts**: every file it created or changed, as a before/after diff, with downloads and previews (Markdown, SVG and images rendered as text and images; HTML live in a sandboxed frame with no network access)

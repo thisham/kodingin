@@ -88,6 +88,7 @@ func NewHandler(runner *application.SessionRunner, token string, root ...context
 	mux.HandleFunc("GET /v1/runs/{id}/events", h.events)
 	mux.HandleFunc("POST /v1/runs/{id}/approvals/{callID}", h.approve)
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", h.cancel)
+	mux.HandleFunc("POST /v1/runs/{id}/auto-approve", h.autoApprove)
 	mux.HandleFunc("GET /v1/runs/{id}/files", h.listFiles)
 	mux.HandleFunc("GET /v1/runs/{id}/diff", h.getDiff)
 	mux.HandleFunc("GET /v1/files", h.getFile)
@@ -206,6 +207,7 @@ type runView struct {
 	SessionID        string     `json:"session_id"`
 	PendingApprovals int        `json:"pending_approvals"`
 	FilesChanged     int        `json:"files_changed"`
+	AutoApprove      bool       `json:"auto_approve"`
 	PromptIn         int        `json:"prompt_tokens"`
 	CompletionOut    int        `json:"completion_tokens"`
 }
@@ -298,7 +300,7 @@ func toEventView(e domain.Event) eventView {
 		d := e.Deadline
 		v.Deadline = &d
 	}
-	if e.Kind == domain.EventApprovalClosed {
+	if e.Kind == domain.EventApprovalClosed || e.Kind == domain.EventAutoApprove {
 		a := e.Allow
 		v.Allow = &a
 	}
@@ -310,19 +312,41 @@ func toEventView(e domain.Event) eventView {
 
 func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Allow bool `json:"allow"`
+		Allow  bool `json:"allow"`
+		Always bool `json:"always"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil {
 		fail(w, fmt.Errorf("%w: invalid body: %v", errBadRequest, err))
 		return
 	}
+	if in.Always && !in.Allow {
+		fail(w, fmt.Errorf("%w: always needs allow", errBadRequest))
+		return
+	}
 	if err := h.Runner.Approve(r.PathValue("id"), domain.Approval{
-		CallID: r.PathValue("callID"), Allow: in.Allow,
+		CallID: r.PathValue("callID"), Allow: in.Allow, Always: in.Always,
 	}); err != nil {
 		fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// autoApprove turns "always allow" on or off for a run and its session.
+func (h *Handler) autoApprove(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil || in.Enabled == nil {
+		fail(w, fmt.Errorf("%w: body must be {\"enabled\": true|false}", errBadRequest))
+		return
+	}
+	run, err := h.Runner.SetAutoApprove(r.PathValue("id"), *in.Enabled)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toRunView(run))
 }
 
 func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {

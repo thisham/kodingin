@@ -96,6 +96,9 @@ code, pre, .mono { font-family: var(--mono); }
 .pill.waiting { background: var(--warn-bg); color: var(--warn); }
 .pill.completed { background: #12301C; color: #7EE2A0; }
 .pill.failed { background: #3A1A1E; color: var(--red); }
+.pill.auto { border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; background: var(--warn-bg); color: var(--warn); font: inherit; font-weight: 600; font-size: 12px; }
+.pill.auto[hidden] { display: none; }
+.pill.auto:disabled { opacity: .5; }
 
 .banner-slot:empty { display: none; }
 .banner { margin: 10px 16px 4px; padding: 12px 14px; border-radius: var(--r); background: var(--warn-bg); border: 1px solid var(--warn-line); display: flex; align-items: center; gap: 12px; color: var(--warn); }

@@ -37,6 +37,8 @@ const (
 	// remoteMaxChanges bounds the files tracked per run.
 	remoteMaxChanges  = 500
 	remotePromptChars = 200
+	// remoteMaxAutoSessions bounds the remembered "always allow" sessions.
+	remoteMaxAutoSessions = 256
 )
 
 // WorkspaceFiles reads files inside the shared -C sandbox so a run's file
@@ -105,9 +107,12 @@ type SessionRunner struct {
 	autoOK   bool
 	maxRuns  int
 	runs     map[string]*liveRun
-	files    WorkspaceFiles
-	usage    UsageRecorder
-	history  HistoryRecorder
+	// autoSessions holds the session ids the owner chose "always allow" for.
+	// It lives only in memory: a restart asks again, which fails safe.
+	autoSessions map[string]bool
+	files        WorkspaceFiles
+	usage        UsageRecorder
+	history      HistoryRecorder
 	// now/ids are injectable for deterministic tests.
 	now func() time.Time
 	ids func() string
@@ -117,7 +122,7 @@ type SessionRunner struct {
 func NewSessionRunner(factory AgentFactory, sessions SessionSaver, model, workdir string, autoApprove bool) *SessionRunner {
 	return &SessionRunner{
 		factory: factory, sessions: sessions, model: model, workdir: workdir, autoOK: autoApprove,
-		maxRuns: MaxRemoteRuns, runs: make(map[string]*liveRun),
+		maxRuns: MaxRemoteRuns, runs: make(map[string]*liveRun), autoSessions: make(map[string]bool),
 		now: time.Now,
 		ids: func() string {
 			b := make([]byte, 8)
@@ -167,12 +172,14 @@ func (r *SessionRunner) Start(parent context.Context, req remote.StartRequest) (
 		r.mu.Unlock()
 		return "", fmt.Errorf("%w: %d active", remote.ErrTooManyRuns, r.maxRuns)
 	}
+	auto := req.SessionID != "" && r.autoSessions[req.SessionID]
 	id := r.ids()
 	lr := &liveRun{
 		run: remote.Run{
 			ID: id, Status: remote.StatusRunning, Started: r.now(),
-			Prompt:    truncateText(strings.Join(strings.Fields(req.Prompt), " "), remotePromptChars),
-			SessionID: req.SessionID,
+			Prompt:      truncateText(strings.Join(strings.Fields(req.Prompt), " "), remotePromptChars),
+			SessionID:   req.SessionID,
+			AutoApprove: auto,
 		},
 		subs:    make(map[int]chan remote.Event),
 		waiting: make(map[string]chan bool),
@@ -239,7 +246,9 @@ func (r *SessionRunner) saveSession(lr *liveRun, agent *Agent, req remote.StartR
 	}
 	lr.mu.Lock()
 	lr.run.SessionID = s.ID
+	auto := lr.run.AutoApprove
 	lr.mu.Unlock()
+	r.rememberAuto(s.ID, auto)
 	r.publish(lr, remote.Event{Kind: remote.EventSessionSaved, RunID: lr.run.ID, Text: s.ID})
 	r.publish(lr, remote.Event{Kind: remote.EventTranscript, RunID: lr.run.ID, Messages: msgs})
 }
@@ -291,6 +300,9 @@ func (r *SessionRunner) Approve(id string, a remote.Approval) error {
 	lr.mu.Unlock()
 	if ch == nil {
 		return remote.ErrApprovalClosed
+	}
+	if a.Always && a.Allow {
+		r.setAuto(lr, true)
 	}
 	select {
 	case ch <- a.Allow:
@@ -475,6 +487,12 @@ func (r *SessionRunner) requestApproval(lr *liveRun, call conversation.ToolCall)
 	if _, exists := lr.waiting[call.ID]; exists {
 		lr.mu.Unlock()
 		return false
+	}
+	// Checked under the same lock setAuto uses to release waiters, so a
+	// request can't slip in between "always" and the release.
+	if lr.run.AutoApprove {
+		lr.mu.Unlock()
+		return true
 	}
 	lr.waiting[call.ID] = ch
 	lr.run.PendingApprovals++
@@ -726,4 +744,66 @@ func (r *SessionRunner) recordChange(lr *liveRun, call conversation.ToolCall) {
 	fc := remote.FileChange{Path: rel, Created: !c.existed, At: c.at}
 	lr.mu.Unlock()
 	r.publish(lr, remote.Event{Kind: remote.EventFileChanged, File: &fc, RunID: lr.run.ID})
+}
+
+// SetAutoApprove turns "always allow" on or off for a run and its session.
+// Turning it on also allows every approval the run is waiting on.
+func (r *SessionRunner) SetAutoApprove(id string, on bool) (remote.Run, error) {
+	lr := r.lookup(id)
+	if lr == nil {
+		return remote.Run{}, remote.ErrRunNotFound
+	}
+	if r.autoOK && !on {
+		return remote.Run{}, fmt.Errorf("%w: the server runs with -yes, which approves everything", remote.ErrInvalidRun)
+	}
+	r.setAuto(lr, on)
+	lr.mu.Lock()
+	defer lr.mu.Unlock()
+	return lr.run, nil
+}
+
+func (r *SessionRunner) setAuto(lr *liveRun, on bool) {
+	lr.mu.Lock()
+	changed := lr.run.AutoApprove != on
+	lr.run.AutoApprove = on
+	sid := lr.run.SessionID
+	var release []chan bool
+	if on {
+		for callID, ch := range lr.waiting {
+			delete(lr.waiting, callID)
+			release = append(release, ch)
+		}
+	}
+	lr.mu.Unlock()
+	for _, ch := range release {
+		select {
+		case ch <- true:
+		default:
+		}
+	}
+	r.rememberAuto(sid, on)
+	if changed {
+		r.publish(lr, remote.Event{Kind: remote.EventAutoApprove, Allow: on, RunID: lr.run.ID})
+	}
+}
+
+// rememberAuto records the session's choice so follow-ups inherit it.
+func (r *SessionRunner) rememberAuto(sessionID string, on bool) {
+	if sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !on {
+		delete(r.autoSessions, sessionID)
+		return
+	}
+	if !r.autoSessions[sessionID] && len(r.autoSessions) >= remoteMaxAutoSessions {
+		// Forgetting one only means being asked again.
+		for k := range r.autoSessions {
+			delete(r.autoSessions, k)
+			break
+		}
+	}
+	r.autoSessions[sessionID] = true
 }
