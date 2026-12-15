@@ -25,9 +25,12 @@ import (
 	"github.com/thisham/kodingin/internal/domain/session"
 	"github.com/thisham/kodingin/internal/domain/tool"
 	"github.com/thisham/kodingin/internal/infrastructure/config"
+	"github.com/thisham/kodingin/internal/infrastructure/helipod"
+	"github.com/thisham/kodingin/internal/infrastructure/historystore"
 	llmadapter "github.com/thisham/kodingin/internal/infrastructure/llm"
 	"github.com/thisham/kodingin/internal/infrastructure/sessionstore"
 	"github.com/thisham/kodingin/internal/infrastructure/tools"
+	"github.com/thisham/kodingin/internal/infrastructure/usagestore"
 	"github.com/thisham/kodingin/internal/interfaces/cli"
 	remotehttp "github.com/thisham/kodingin/internal/interfaces/remote"
 	"github.com/thisham/kodingin/internal/version"
@@ -47,6 +50,8 @@ func run() error {
 	dir := flag.String("C", ".", "working directory (sandbox root for all runs)")
 	model := flag.String("model", cfg.Model, "model id")
 	yes := flag.Bool("yes", false, "auto-approve writes and shell commands (off = approval required over HTTP)")
+	allowIP := flag.String("allow-ip", "", "comma-separated client IPs/CIDRs to serve (default: any); behind a proxy combine with -trust-proxy")
+	trustProxy := flag.Bool("trust-proxy", false, "take the client IP from X-Forwarded-For when the peer is a loopback reverse proxy")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -61,6 +66,13 @@ func run() error {
 	}
 	if strings.TrimSpace(*token) == "" {
 		return errors.New("-token (or KODINGIN_SERVE_TOKEN) is required")
+	}
+	if len(*token) < minTokenLen {
+		return fmt.Errorf("token is too short: use at least %d characters, e.g. KODINGIN_SERVE_TOKEN=$(openssl rand -hex 24)", minTokenLen)
+	}
+	allow, err := remotehttp.ParseAllowList(*allowIP)
+	if err != nil {
+		return fmt.Errorf("-allow-ip: %w", err)
 	}
 	root, err := filepath.Abs(*dir)
 	if err != nil {
@@ -77,13 +89,43 @@ func run() error {
 	if sessions != nil {
 		saver = sessions
 	}
+	workspace := tools.Workspace{Sandbox: tools.Sandbox{Root: root}}
 	runner := application.NewSessionRunner(factory, saver, *model, root, *yes)
+	runner.SetWorkspace(workspace)
 	log.SetOutput(os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	handler := remotehttp.NewHandler(runner, *token, ctx)
+	handler.Info = remotehttp.Info{
+		Version: strings.TrimSpace(version.Current), Workdir: root, Model: *model, AutoApprove: *yes,
+	}
+	handler.Files = workspace
+	handler.Guard = remotehttp.NewGuard(allow, *trustProxy)
+	if sessions != nil {
+		handler.Sessions = sessions
+	}
+	if path, err := config.HistoryFilePath(); err == nil {
+		store := historystore.New(path)
+		handler.History = store
+		runner.SetHistoryRecorder(store)
+	}
+	if path, err := config.UsageFilePath(); err == nil {
+		store := usagestore.New(path)
+		handler.Usage = store
+		runner.SetUsageRecorder(store)
+	}
+	if cfg.ManagementKey != "" {
+		handler.Credit = helipod.New(cfg.ManagementURL, cfg.ManagementKey)
+	}
+	if *yes {
+		log.Printf("warning: -yes auto-approves every write and shell command; do not use it on a server reachable from the internet")
+	}
 	server := &http.Server{
-		Addr: *addr, Handler: remotehttp.NewHandler(runner, *token, ctx),
+		Addr: *addr, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
@@ -100,6 +142,10 @@ func run() error {
 		return fmt.Errorf("serve: %w", err)
 	}
 }
+
+// minTokenLen keeps the bearer token out of brute-force reach; the server may
+// be exposed through a reverse proxy.
+const minTokenLen = 32
 
 // agentFactory builds one isolated agent per remote run. Every run gets its own
 // conversation and registry; the client is shared because this command does

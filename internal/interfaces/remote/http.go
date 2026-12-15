@@ -5,16 +5,19 @@ package remote
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thisham/kodingin/internal/application"
 	"github.com/thisham/kodingin/internal/domain/conversation"
+	"github.com/thisham/kodingin/internal/domain/credit"
 	"github.com/thisham/kodingin/internal/domain/llm"
 	domain "github.com/thisham/kodingin/internal/domain/remote"
 )
@@ -31,6 +34,32 @@ type Handler struct {
 	Token  string
 	Mux    *http.ServeMux
 	root   context.Context
+
+	// Optional read-only ports and settings, set by the composition root
+	// before serving. Nil ports make their endpoints answer 404.
+	Info     Info
+	Sessions SessionStore
+	History  HistoryStore
+	Usage    UsageStore
+	Credit   credit.Reader
+	Files    Files
+	// Guard adds an IP allowlist and failed-auth lockout; nil disables both.
+	Guard *Guard
+
+	previewKey []byte
+	credit     creditCache
+	now        func() time.Time
+}
+
+// keepAlive is how often an idle event stream sends a comment, so proxies
+// and mobile networks do not drop it.
+const keepAlive = 20 * time.Second
+
+func (h *Handler) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
 }
 
 // NewHandler wires routes and enforces the bearer token on every request.
@@ -42,21 +71,54 @@ func NewHandler(runner *application.SessionRunner, token string, root ...context
 		ctx = root[0]
 	}
 	h := &Handler{Runner: runner, Token: token, root: ctx}
+	h.previewKey = make([]byte, 32)
+	if _, err := rand.Read(h.previewKey); err != nil {
+		h.previewKey = nil // previews disabled rather than predictable
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/info", h.info)
+	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("POST /v1/runs", h.start)
 	mux.HandleFunc("GET /v1/runs/{id}", h.status)
 	mux.HandleFunc("GET /v1/runs/{id}/events", h.events)
 	mux.HandleFunc("POST /v1/runs/{id}/approvals/{callID}", h.approve)
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", h.cancel)
+	mux.HandleFunc("GET /v1/runs/{id}/files", h.listFiles)
+	mux.HandleFunc("GET /v1/runs/{id}/diff", h.getDiff)
+	mux.HandleFunc("GET /v1/files", h.getFile)
+	mux.HandleFunc("POST /v1/previews", h.createPreview)
+	mux.HandleFunc("GET /v1/sessions", h.listSessions)
+	mux.HandleFunc("GET /v1/sessions/{id}", h.getSession)
+	mux.HandleFunc("GET /v1/history", h.listHistory)
+	mux.HandleFunc("GET /v1/usage", h.getUsage)
+	mux.HandleFunc("GET /v1/credit", h.getCredit)
 	h.Mux = mux
 	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setSecurityHeaders(w.Header())
+	ip := h.Guard.ClientIP(r)
+	if ok, retry := h.Guard.Permit(ip); !ok {
+		if retry > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+			http.Error(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/preview/") {
+		h.servePreview(w, r)
+		return
+	}
 	if !h.authorized(r) {
+		h.Guard.Fail(ip)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	h.Guard.Succeed(ip)
+	w.Header().Set("Cache-Control", "no-store")
 	h.Mux.ServeHTTP(w, r)
 }
 
@@ -75,7 +137,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func fail(w http.ResponseWriter, err error) {
 	code := http.StatusBadRequest
 	switch {
-	case errors.Is(err, domain.ErrRunNotFound), errors.Is(err, domain.ErrApprovalClosed):
+	case errors.Is(err, domain.ErrRunNotFound), errors.Is(err, domain.ErrApprovalClosed),
+		errors.Is(err, domain.ErrFileNotChanged):
 		code = http.StatusNotFound
 	case errors.Is(err, domain.ErrTooManyRuns):
 		code = http.StatusTooManyRequests
@@ -120,24 +183,36 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, runView{
-		ID: run.ID, Status: string(run.Status), Started: run.Started,
-		Error: run.Error, PromptIn: run.PromptIn, CompletionOut: run.CompletionOut,
-	})
+	writeJSON(w, http.StatusOK, toRunView(run))
 }
 
 type runView struct {
-	ID            string    `json:"id"`
-	Status        string    `json:"status"`
-	Started       time.Time `json:"started"`
-	Error         string    `json:"error,omitempty"`
-	PromptIn      int       `json:"prompt_tokens"`
-	CompletionOut int       `json:"completion_tokens"`
+	ID               string     `json:"id"`
+	Status           string     `json:"status"`
+	Started          time.Time  `json:"started"`
+	Finished         *time.Time `json:"finished"`
+	Error            string     `json:"error,omitempty"`
+	Prompt           string     `json:"prompt"`
+	SessionID        string     `json:"session_id"`
+	PendingApprovals int        `json:"pending_approvals"`
+	FilesChanged     int        `json:"files_changed"`
+	PromptIn         int        `json:"prompt_tokens"`
+	CompletionOut    int        `json:"completion_tokens"`
+}
+
+type fileEventView struct {
+	Path    string `json:"path"`
+	Created bool   `json:"created"`
+	Kind    string `json:"kind"`
 }
 
 type eventView struct {
 	Kind     domain.EventKind       `json:"kind"`
+	Seq      int                    `json:"seq"`
 	At       time.Time              `json:"at"`
+	Deadline *time.Time             `json:"deadline,omitempty"`
+	Allow    *bool                  `json:"allow,omitempty"`
+	File     *fileEventView         `json:"file,omitempty"`
 	Text     string                 `json:"text,omitempty"`
 	Call     *conversation.ToolCall `json:"call,omitempty"`
 	Output   string                 `json:"output,omitempty"`
@@ -149,8 +224,19 @@ type eventView struct {
 }
 
 // events streams the observer journal as SSE, replaying past events first.
+// Each event carries its journal index as the SSE id; a client that
+// reconnects with Last-Event-ID gets only what it missed.
 func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
-	ch, cleanup, err := h.Runner.Subscribe(r.Context(), r.PathValue("id"))
+	after := -1
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < -1 {
+			fail(w, fmt.Errorf("%w: invalid Last-Event-ID", errBadRequest))
+			return
+		}
+		after = n
+	}
+	ch, cleanup, err := h.Runner.SubscribeAfter(r.Context(), r.PathValue("id"), after)
 	if err != nil {
 		fail(w, err)
 		return
@@ -166,27 +252,50 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
+	ping := time.NewTicker(keepAlive)
+	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-ping.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
 		case e, ok := <-ch:
 			if !ok {
 				return
 			}
-			data, err := json.Marshal(eventView{
-				Kind: e.Kind, At: e.At, Text: e.Text, Call: e.Call, Output: e.Output,
-				Err: e.Err, Usage: e.Usage, Status: e.Status, RunID: e.RunID, Messages: e.Messages,
-			})
+			data, err := json.Marshal(toEventView(e))
 			if err != nil {
 				return
 			}
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", e.Seq, data); err != nil {
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+func toEventView(e domain.Event) eventView {
+	v := eventView{
+		Kind: e.Kind, Seq: e.Seq, At: e.At, Text: e.Text, Call: e.Call, Output: e.Output,
+		Err: e.Err, Usage: e.Usage, Status: e.Status, RunID: e.RunID, Messages: e.Messages,
+	}
+	if !e.Deadline.IsZero() {
+		d := e.Deadline
+		v.Deadline = &d
+	}
+	if e.Kind == domain.EventApprovalClosed {
+		a := e.Allow
+		v.Allow = &a
+	}
+	if e.File != nil {
+		v.File = &fileEventView{Path: e.File.Path, Created: e.File.Created, Kind: previewKind(e.File.Path)}
+	}
+	return v
 }
 
 func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {

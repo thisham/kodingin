@@ -94,7 +94,7 @@ Commit messages follow **Conventional Commits** and releases follow **Semantic V
     internal/infrastructure/figma  Figma REST API adapter implementing the Repository port
     internal/infrastructure/tools read/write/edit/list/grep/shell/go_check/go_test (sandboxed to -C)
     internal/interfaces/cli       REPL, markdown rendering, diff previews, approval prompts, delegate_task tool
-    internal/interfaces/remote    HTTP handler + SSE event stream for remote runs
+    internal/interfaces/remote    HTTP handler + SSE event stream for remote runs, guard, artifacts and previews
     internal/interfaces/mcp       MCP tool definitions and handlers for Figma
 
 ## Usage and credit

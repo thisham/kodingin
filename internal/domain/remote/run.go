@@ -16,6 +16,8 @@ var (
 	ErrInvalidRun  = errors.New("invalid run request")
 	// ErrApprovalClosed means the approval prompt can no longer be answered.
 	ErrApprovalClosed = errors.New("approval request is closed")
+	// ErrFileNotChanged means the run did not write that path.
+	ErrFileNotChanged = errors.New("file not changed by this run")
 )
 
 // Status is the lifecycle of one run.
@@ -53,6 +55,14 @@ type Run struct {
 	// Finished is zero while the run is running.
 	Finished time.Time
 	Error    string
+	// Prompt is the start of the prompt, for listing runs.
+	Prompt string
+	// SessionID is the id given at start, else the one assigned when saved.
+	SessionID string
+	// PendingApprovals counts approval requests waiting for an answer.
+	PendingApprovals int
+	// FilesChanged counts distinct workspace files written by this run.
+	FilesChanged int
 	// PromptIn/CompletionOut are session token totals for this run.
 	PromptIn, CompletionOut int
 }
@@ -70,13 +80,27 @@ const (
 	EventTranscript       EventKind = "transcript"
 	EventSessionSaved     EventKind = "session_saved"
 	EventSessionSaveError EventKind = "session_save_error"
+	// EventApprovalClosed reports that an approval request was answered,
+	// timed out or ended with the run; Allow says which way it went.
+	EventApprovalClosed EventKind = "approval_closed"
+	// EventFileChanged reports a workspace file the run created or modified.
+	EventFileChanged EventKind = "file_changed"
 )
 
 // Event is one bounded observation from a run, delivered in order to subscribers.
 type Event struct {
 	Kind EventKind
-	// At is set by the runner; adapters must not invent it.
-	At time.Time
+	// At and Seq are set by the runner; adapters must not invent them. Seq is
+	// the event's index in the run's journal.
+	At  time.Time
+	Seq int
+
+	// Deadline is when an approval request is denied automatically.
+	Deadline time.Time
+	// Allow is the outcome carried by EventApprovalClosed.
+	Allow bool
+	// File is set on EventFileChanged.
+	File *FileChange
 
 	Text     string
 	Call     *conversation.ToolCall
@@ -92,4 +116,21 @@ type Event struct {
 type Approval struct {
 	CallID string
 	Allow  bool
+}
+
+// FileChange is a workspace file a run created or modified, by its path
+// relative to the sandbox root (always forward slashes).
+type FileChange struct {
+	Path    string
+	Created bool
+	At      time.Time
+}
+
+// FileDiff is a changed file's content before the run first touched it and now.
+// Content is capped; Truncated says a side was cut, Binary that it is not text.
+type FileDiff struct {
+	Path                  string
+	Before, After         string
+	ExistedBefore, Exists bool
+	Truncated, Binary     bool
 }
